@@ -23,7 +23,7 @@ import (
 func TestStaleHitsSkipRefreshWhileBreakerOpen(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var down atomic.Bool
-		o := weir.OriginFunc(func(ctx context.Context, r *weir.Request) (*weir.Response, error) {
+		o := weir.OriginFunc(func(_ context.Context, _ *weir.Request) (*weir.Response, error) {
 			if down.Load() {
 				return &weir.Response{StatusCode: http.StatusServiceUnavailable, Body: http.NoBody}, nil
 			}
@@ -78,7 +78,7 @@ func TestBackgroundPanicDoesNotCrash(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		gate := make(chan struct{})
 		var calls atomic.Int32
-		o := weir.OriginFunc(func(ctx context.Context, r *weir.Request) (*weir.Response, error) {
+		o := weir.OriginFunc(func(ctx context.Context, _ *weir.Request) (*weir.Response, error) {
 			if calls.Add(1) > 2 {
 				select {
 				case <-gate:
@@ -119,7 +119,7 @@ func TestBackgroundPanicDoesNotCrash(t *testing.T) {
 func TestFollowerOfRefreshWaitsForItsBound(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var calls atomic.Int32
-		o := weir.OriginFunc(func(ctx context.Context, r *weir.Request) (*weir.Response, error) {
+		o := weir.OriginFunc(func(ctx context.Context, _ *weir.Request) (*weir.Response, error) {
 			if calls.Add(1) > 1 {
 				select {
 				case <-time.After(20 * time.Second):

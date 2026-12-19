@@ -21,7 +21,7 @@ import (
 // (distinct queries, so no negative entry) refused an unrelated /good.
 func TestBreakerOnePathOpensOnlyItself(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		o := weir.OriginFunc(func(ctx context.Context, r *weir.Request) (*weir.Response, error) {
+		o := weir.OriginFunc(func(_ context.Context, r *weir.Request) (*weir.Response, error) {
 			st := http.StatusOK
 			if r.Path == "/bad" {
 				st = http.StatusServiceUnavailable

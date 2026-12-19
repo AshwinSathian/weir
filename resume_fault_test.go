@@ -31,7 +31,9 @@ func resumeSetup(t *testing.T, onRange func(ctx context.Context, off int) (*weir
 		if rg := r.Header.Get("Range"); rg != "" {
 			ranged.Add(1)
 			var off int
-			fmt.Sscanf(rg, "bytes=%d-", &off)
+			if _, err := fmt.Sscanf(rg, "bytes=%d-", &off); err != nil {
+				t.Errorf("Range %q: %v", rg, err)
+			}
 			return onRange(ctx, off)
 		}
 		<-gate
@@ -67,7 +69,7 @@ func resumeSetup(t *testing.T, onRange func(ctx context.Context, off int) (*weir
 func TestResumeUsesReaderContext(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var seen atomic.Value
-		e, fast, slow, cancel, ranged := resumeSetup(t, func(ctx context.Context, off int) (*weir.Response, error) {
+		e, fast, slow, cancel, ranged := resumeSetup(t, func(ctx context.Context, _ int) (*weir.Response, error) {
 			seen.Store(ctx.Value(resumeKey{}))
 			<-ctx.Done() // a slow origin: only the client leaving ends this
 			return nil, ctx.Err()
