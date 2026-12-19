@@ -416,3 +416,56 @@ func TestSharedStreamStaggeredStallsCostOneGrace(t *testing.T) {
 		}
 	})
 }
+
+// NFR-2, FR-COA-10: an origin body whose first read returns no bytes (a
+// reset after the headers, an idle timeout, (0, nil)) must not panic on the
+// empty ring, and every reader must see the error, not hang on a lock the
+// panic left held.
+func TestSharedStreamEmptyFirstRead(t *testing.T) {
+	for name, src := range map[string]io.Reader{
+		"error":         &errAfter{err: io.ErrUnexpectedEOF},
+		"zero then eof": &zeroThen{r: bytes.NewReader([]byte("abc"))},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				body := &closeCount{Reader: src}
+				s := newSharedStream(&Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: body}, http.Header{}, nil, store.Key{}, 64<<10, nil)
+				s.setPending(2)
+				var wg sync.WaitGroup
+				for range 2 {
+					r := s.attach(context.Background(), nil)
+					if r == nil {
+						t.Fatal("attach failed")
+					}
+					wg.Go(func() {
+						defer r.Close()
+						_, _ = io.ReadAll(r)
+					})
+				}
+				wg.Wait()
+				if body.closed.Load() != 1 {
+					t.Fatalf("origin body closed %d times, want 1", body.closed.Load())
+				}
+			})
+		})
+	}
+}
+
+// errAfter returns err on its first read with no bytes.
+type errAfter struct{ err error }
+
+func (e *errAfter) Read([]byte) (int, error) { return 0, e.err }
+
+// zeroThen returns (0, nil) once, then reads r.
+type zeroThen struct {
+	r    io.Reader
+	done bool
+}
+
+func (z *zeroThen) Read(p []byte) (int, error) {
+	if !z.done {
+		z.done = true
+		return 0, nil
+	}
+	return z.r.Read(p)
+}

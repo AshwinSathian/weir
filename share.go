@@ -340,7 +340,9 @@ func (s *sharedStream) fill() {
 	n, err := s.src.Read(buf)
 	s.mu.Lock()
 	s.reading = false
-	if !s.closed {
+	// n == 0 leaves the ring alone: before the first byte it is still nil,
+	// and the modulo below would divide by zero with mu held.
+	if !s.closed && n > 0 {
 		if need := s.end + int64(n) - s.base; need > int64(len(s.ring)) {
 			s.grow(need)
 		}
