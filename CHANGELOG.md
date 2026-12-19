@@ -4,6 +4,10 @@ Format: one section per release, newest first. Changes land under "Unreleased" i
 
 ## Unreleased
 
+### Changed behavior
+
+- Stores: `Entry.Size` charges 640 bytes per record (was 256), 320 more for a non-empty header map, and the body's capacity rather than its length. The engine copies a body read from the origin to its exact size when more than an eighth of its buffer is spare. A 100-byte response held 2.5 times the bytes it was charged; now the memory store's `MaxBytes` tracks its heap within about 25%. The same `MaxBytes` holds fewer small entries than before.
+
 ## v1.2.0 (2026-10-22)
 
 Over-size responses shared among waiting clients, coalescing across nodes and a local tier for the Valkey store, Go 1.26 support, and fixes for the scenarios the second comparison round showed Weir losing. Four defaults change; each entry under "Changed behavior" gives the way back.

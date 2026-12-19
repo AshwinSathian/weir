@@ -240,8 +240,8 @@ func TestSnapshotLoadRespectsMaxBytes(t *testing.T) {
 	}
 	f.write(t, path)
 
-	s := loadFrom(t, path, Config{MaxBytes: 8 << 10, Shards: 1})
-	if s.Bytes() > 8<<10 {
+	s := loadFrom(t, path, Config{MaxBytes: 32 << 10, Shards: 1})
+	if s.Bytes() > 32<<10 {
 		t.Errorf("Bytes = %d, above MaxBytes", s.Bytes())
 	}
 	if l := s.snapLoad; l.loaded == 0 || l.loaded == n || l.loaded+l.dropped != n {
