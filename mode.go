@@ -67,6 +67,11 @@ func (e *Engine) modeChanged(m Mode) {
 // flags that forbid stale serving (FR-STL-3) still apply; s-maxage implies
 // proxy-revalidate (RFC 9111 §5.2.2.10).
 func (e *Engine) staleOK(sp *fetchSpec, now time.Time) (staleness time.Duration, ok bool) {
+	if sp.c.ReqCC.NoCache {
+		// RFC 9111 §5.2.1.4: an honored client no-cache (FR-SRV-8) forbids a
+		// stored response without a successful validation.
+		return 0, false
+	}
 	ent := sp.lk.entry
 	st, staleness, ok := httpcc.Evaluate(ent, sp.lk.epoch, sp.lk.epochOK, now)
 	if ok || st == httpcc.Unusable || e.currentMode() != ModeStaleOnError {

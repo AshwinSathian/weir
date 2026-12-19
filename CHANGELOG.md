@@ -7,6 +7,12 @@ Format: one section per release, newest first. Changes land under "Unreleased" i
 ### Changed behavior
 
 - Stale-while-revalidate: a request with `Authorization` or a request `no-store`, which may not start the background refresh, validates in the foreground instead of being served the stale entry. Before, traffic that always carried `Authorization` kept an entry stale for its whole window with no refresh at all. With `only-if-cached` it is still served stale.
+- A request whose `no-cache` is honored (`Client.HonorRevalidation`) is never answered from the entry when its validation fails, even inside a stale-if-error window (RFC 9111 §5.2.1.4).
+- A response whose freshness is unusable (conflicting or invalid `max-age`, `s-maxage`, `stale-while-revalidate` or `stale-if-error`) is never served stale, by its own windows or the operator defaults.
+- A 304 no longer replaces the stored `ETag` (a weak form of a strong tag disabled `If-Range` and resumed fetches), `Content-Range` or the digest fields.
+- `must-understand` in `Cache-Control` no longer lifts a `no-store` that an ignored (invalid) `CDN-Cache-Control` or `Weir-Cache-Control` carried.
+- `Range: bytes=-N` on an empty stored body gets the empty 200, not 416.
+- A body a custom `Origin` sends with a 204 is not stored.
 
 ## v1.2.0 (2026-10-22)
 

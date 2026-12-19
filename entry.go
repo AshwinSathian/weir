@@ -22,7 +22,9 @@ func buildEntry(cfg *Config, c *keys.Classified, resp *Response, body []byte, re
 		date = respTime
 		h["Date"] = []string{respTime.UTC().Format(http.TimeFormat)}
 	}
-	if resp.StatusCode != http.StatusNoContent {
+	if resp.StatusCode == http.StatusNoContent {
+		body = nil // RFC 9110 §15.3.5: a custom Origin may send one; never replay it
+	} else {
 		// FR-STO-11: a stored body has a length even when the origin sent it
 		// chunked. With it a hit is written in one piece instead of flushed
 		// chunks, and a HEAD is answered with the length a GET would have

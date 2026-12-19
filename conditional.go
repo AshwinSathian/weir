@@ -51,10 +51,14 @@ func etagMismatch(h http.Header, stored string) bool {
 
 // freshened merges the fields of a 304 into prior's stored response
 // (FR-SRV-3, RFC 9111 §4.3.4): every 304 field replaces the stored one,
-// except Content-Length, which describes the empty 304 body, and
-// Content-Encoding and Content-Type, which only the stored body can vouch
-// for (RFC 9110 §15.4.5). buildEntry then drops what storage excludes and
-// recomputes freshness. prior is not modified (P4).
+// except Content-Length, which describes the empty 304 body, the fields
+// only the stored body can vouch for (RFC 9110 §15.4.5): Content-Encoding,
+// Content-Type, Content-Range and the digests, and ETag. fetch has already
+// refused a 304 whose tag does not match (etagMismatch), so its tag is the
+// stored one or its weak form, which must not weaken the stored validator
+// (RFC 9111 §3.2): If-Range and resumed fetches need the strong one.
+// buildEntry then drops what storage excludes and recomputes freshness.
+// prior is not modified (P4).
 func freshened(prior *store.Entry, notModified http.Header) *Response {
 	h := maps.Clone(prior.Header)
 	if h == nil {
@@ -63,7 +67,7 @@ func freshened(prior *store.Entry, notModified http.Header) *Response {
 	delete(h, "Date") // a 304 without Date dates the entry now (FR-STO-13), like a full response
 	for k, v := range notModified {
 		switch k {
-		case "Content-Length", "Content-Encoding", "Content-Type":
+		case "Content-Length", "Content-Encoding", "Content-Type", "Content-Range", "Content-Digest", "Repr-Digest", "Etag":
 		default:
 			h[k] = v
 		}
