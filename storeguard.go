@@ -15,6 +15,10 @@ const (
 	storeBreakerFails = 5
 	storeBackoffFirst = time.Second
 	storeBackoffCap   = 30 * time.Second
+	// storeBreakerScore opens the breaker. A failure adds 2 and a success
+	// takes 1 away, so 5 failures in a row open it, and so does a store
+	// that fails more than a third of its calls for long enough (STO-9).
+	storeBreakerScore = 2 * storeBreakerFails
 )
 
 // entryOwnTags is how many leading Entry.Tags belong to one entry: global
@@ -27,7 +31,8 @@ var errStoreTimeout = errors.New("weir: store timeout")
 
 // storeGuard bounds the engine's store calls (04 §5.2): a Timeouts.Store
 // deadline for remote stores only (FR-STF-1) and a breaker that skips the
-// store after 5 consecutive ErrUnavailable results (FR-STF-2).
+// store once failures outweigh successes (storeBreakerScore), then admits
+// one probe per open period (FR-STF-2).
 type storeGuard struct {
 	s       store.Store
 	shared  store.SharedTagEpochs // nil when the store lacks the capability
@@ -37,11 +42,12 @@ type storeGuard struct {
 	remote  bool
 	timeout time.Duration
 	obs     Observer
-	fails   atomic.Int32 // read without mu so a healthy store's calls never lock
+	fails   atomic.Int32 // failure score; read without mu so a healthy store's calls never lock
 
 	mu      sync.Mutex
 	openTil time.Time
 	backoff time.Duration // 1s doubling to 30s
+	probing bool          // a half-open probe was admitted and has not answered
 
 	// Invalidation epochs whose write failed (D-R3), applied to this
 	// engine's lookups and retried until the store takes them. Bounded by
@@ -345,14 +351,22 @@ func (g *storeGuard) enter(ctx context.Context) (context.Context, context.Cancel
 	return ctx, cancel, nil
 }
 
-// isOpen reports whether the breaker refuses calls now.
+// isOpen reports whether the breaker refuses calls now. When an open
+// period has ended, the first call through is the probe: the others are
+// refused until it answers or the store deadline passes (FR-STF-2), so a
+// store that is still down costs one timed-out call, not one per request.
 func (g *storeGuard) isOpen() bool {
-	if g.fails.Load() < storeBreakerFails {
+	if g.fails.Load() < storeBreakerScore {
 		return false
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return time.Now().Before(g.openTil)
+	now := time.Now()
+	if now.Before(g.openTil) {
+		return true
+	}
+	g.probing, g.openTil = true, now.Add(g.timeout)
+	return false
 }
 
 // exit counts err toward the breaker. ErrNotFound is a success (FR-STF-4).
@@ -375,35 +389,44 @@ func (g *storeGuard) exit(ctx context.Context, op string, err error) error {
 	return err
 }
 
+// succeed takes one off the score, or closes the breaker when it had
+// opened: the probe answered, or a call from before it opened finished late.
 func (g *storeGuard) succeed() {
 	g.mu.Lock()
-	wasOpen := g.fails.Load() >= storeBreakerFails
-	g.fails.Store(0)
-	g.openTil = time.Time{} // a late success ends an open period early
-	g.backoff = storeBackoffFirst
+	wasOpen := g.fails.Load() >= storeBreakerScore
+	if wasOpen {
+		g.fails.Store(0)
+		g.openTil = time.Time{} // a late success ends an open period early
+		g.backoff = storeBackoffFirst
+		g.probing = false
+	} else if n := g.fails.Load(); n > 0 {
+		g.fails.Store(n - 1)
+	}
 	g.mu.Unlock()
 	if wasOpen {
 		emit(g.obs, Event{Kind: EvStoreBreaker, Time: time.Now(), Reason: "closed"})
 	}
 }
 
-// fail opens the breaker at the 5th consecutive failure, and again on each
-// failure after an open period ends. Failures of calls that were already in
-// flight while it is open do not reopen it or double the backoff.
+// fail opens the breaker when the score reaches storeBreakerScore, and
+// again when the probe after an open period fails. Failures of calls that
+// were already in flight while it is open do not reopen it or double the
+// backoff.
 func (g *storeGuard) fail() {
 	g.mu.Lock()
 	now := time.Now()
-	// fails stops at the threshold: a long outage would otherwise wrap it
-	// negative and leave the breaker closed for good.
-	n := min(g.fails.Load()+1, storeBreakerFails)
+	// The score stops at the threshold: a long outage would otherwise wrap
+	// it negative and leave the breaker closed for good.
+	n := min(g.fails.Load()+2, storeBreakerScore)
 	g.fails.Store(n)
-	if n < storeBreakerFails || now.Before(g.openTil) {
+	if n < storeBreakerScore || now.Before(g.openTil) && !g.probing {
 		g.mu.Unlock()
 		return
 	}
 	d := g.backoff
 	g.openTil = now.Add(d)
 	g.backoff = min(2*d, storeBackoffCap)
+	g.probing = false
 	g.mu.Unlock()
 	emit(g.obs, Event{Kind: EvStoreBreaker, Time: now, Duration: d, Reason: "open"})
 }

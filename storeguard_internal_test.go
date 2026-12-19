@@ -20,11 +20,13 @@ type guardStore struct {
 	err   error
 	ent   *store.Entry
 	block bool
+	calls atomic.Int64
 }
 
 func (s *guardStore) Info() store.Info { return store.Info{Remote: true} }
 
 func (s *guardStore) Get(ctx context.Context, _ store.Key) (*store.Entry, error) {
+	s.calls.Add(1)
 	if s.block {
 		<-ctx.Done()
 		return nil, fmt.Errorf("guard: %w: %w", store.ErrUnavailable, ctx.Err())
@@ -65,9 +67,10 @@ func TestStoreGuardCallerCancelNotCounted(t *testing.T) {
 	})
 }
 
-// FR-STF-2, FR-STF-4, 05 S-3: only 5 consecutive failures open the breaker;
-// any error other than ErrNotFound is a failure; the open period doubles
-// from 1 s and stops at 30 s.
+// FR-STF-2, FR-STF-4, 05 S-3: 5 failures not paid back by successes open
+// the breaker (a failure adds 2, a success takes 1); any error other than
+// ErrNotFound is a failure; the open period doubles from 1 s and stops at
+// 30 s.
 func TestStoreGuardBackoff(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		obs := &openDurations{}
@@ -81,12 +84,14 @@ func TestStoreGuardBackoff(t *testing.T) {
 		for range 4 {
 			call(other)
 		}
-		call(store.ErrNotFound) // a miss is a success and resets the count
+		for range 8 {
+			call(store.ErrNotFound) // a miss is a success; each takes back half a failure
+		}
 		for range 4 {
 			call(other)
 		}
 		if len(obs.d) != 0 {
-			t.Fatalf("opened after 4+4 failures split by a success: %v", obs.d)
+			t.Fatalf("opened after 4+4 failures split by 8 successes: %v", obs.d)
 		}
 		call(other)
 		for range 7 {
@@ -102,8 +107,8 @@ func TestStoreGuardBackoff(t *testing.T) {
 		for range 100 {
 			call(other)
 		}
-		if n := g.fails.Load(); n != storeBreakerFails {
-			t.Fatalf("fails after 100 failures while open = %d, want it held at %d", n, storeBreakerFails)
+		if n := g.fails.Load(); n != storeBreakerScore {
+			t.Fatalf("score after 100 failures while open = %d, want it held at %d", n, storeBreakerScore)
 		}
 		want := []time.Duration{1, 2, 4, 8, 16, 30, 30, 30, 1}
 		for i := range want {
@@ -266,6 +271,52 @@ func TestScrubUsesCallerDeadline(t *testing.T) {
 		}
 		if s.left != 10*time.Minute {
 			t.Fatalf("scrub deadline = %v from now, want the caller's 10m", s.left)
+		}
+	})
+}
+
+// FR-STF-2, D-R3 (STO-9): a store that fails most calls but not all of them
+// opens the breaker. Before v1.3 any success reset the count, so a store
+// failing 60 % of calls never opened it and every request paid the timeout.
+func TestStoreGuardOpensOnFailureRate(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		obs := &openDurations{}
+		s := &guardStore{}
+		g := newStoreGuard(s, 50*time.Millisecond, obs)
+		other := errors.New("connection reset")
+		for i := range 30 {
+			s.err = other
+			if i%5 == 0 || i%5 == 2 { // 3 of 5 fail
+				s.err = store.ErrNotFound
+			}
+			_, _ = g.get(t.Context(), store.Key{})
+		}
+		if len(obs.d) == 0 {
+			t.Fatal("a store failing 60 % of calls never opened the breaker")
+		}
+	})
+}
+
+// FR-STF-2 (STO-9): when an open period ends one call probes the store and
+// the others are refused until it answers or its deadline passes. Before
+// v1.3 every concurrent call went through and each waited the full timeout.
+func TestStoreGuardHalfOpenProbe(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &guardStore{err: errors.New("down")}
+		g := newStoreGuard(s, 50*time.Millisecond, nil)
+		for range storeBreakerFails {
+			_, _ = g.get(t.Context(), store.Key{})
+		}
+		time.Sleep(2 * time.Second)
+		s.block = true
+		s.calls.Store(0)
+		var wg sync.WaitGroup
+		for range 20 {
+			wg.Go(func() { _, _ = g.get(t.Context(), store.Key{}) })
+		}
+		wg.Wait()
+		if n := s.calls.Load(); n != 1 {
+			t.Fatalf("%d calls reached the store after the open period, want 1 probe", n)
 		}
 	})
 }
