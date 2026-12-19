@@ -171,6 +171,10 @@ func (g *storeGuard) setVarySpec(ctx context.Context, k store.Key, prev, next *s
 func (g *storeGuard) newestEpoch(ctx context.Context, tags []store.Tag, since time.Time) (store.Epoch, bool, error) {
 	ctx, cancel, err := g.enter(ctx)
 	if err != nil {
+		// The breaker refused the call: a pending invalidation still applies.
+		if ep, ok := g.withPending(tags, since, store.Epoch{}, false); ok {
+			return ep, true, nil
+		}
 		return store.Epoch{}, false, err
 	}
 	defer cancel()

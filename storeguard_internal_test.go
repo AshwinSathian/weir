@@ -386,3 +386,27 @@ func TestStoreGuardProbeSurvivesCallerCancel(t *testing.T) {
 		}
 	})
 }
+
+// D-R3, FR-INV-1: a pending invalidation applies to lookups while the store
+// breaker refuses calls, not only when the call was attempted.
+func TestPendingAppliesWhileBreakerOpen(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &recordEpochs{}
+		s.fail.Store(true)
+		g := newStoreGuard(s, time.Second, nil)
+		var uri store.Tag
+		uri[0] = 7
+		at := time.Now()
+		g.invalidateEpoch(context.Background(), uri, store.Epoch{At: at, Mode: store.EpochInvalid})
+		for range 1000 { // open the store breaker
+			g.fail()
+		}
+		if _, _, err := g.enter(context.Background()); err == nil {
+			t.Fatal("store breaker did not open")
+		}
+		ep, ok, err := g.newestEpoch(context.Background(), []store.Tag{store.TagGlobal(), uri}, at.Add(-time.Second))
+		if err != nil || !ok || ep.Mode != store.EpochInvalid {
+			t.Fatalf("newestEpoch with the breaker open = %v, %v, %v; want the pending invalid epoch", ep, ok, err)
+		}
+	})
+}
