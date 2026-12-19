@@ -1,6 +1,6 @@
 # Release procedure
 
-Updated: 2026-10-23
+Updated: 2026-12-19
 
 How to cut a release (written for `v1.0.0`; substitute the version). Weir is four Go modules in one repository: the root module, `observe/prom`, `store/valkey` and `caddy`. They are released together under one version number. The order matters because a `replace` directive in a `go.mod` is ignored when another module imports it, so each sub-module must require published versions of its siblings before it is tagged.
 
@@ -110,6 +110,7 @@ Results of `release-gate` runs, newest first. A rerun after a fix can be narrowe
 
 | Date | Commit | Run | Result |
 |---|---|---|---|
+| 2026-12-19 | `654c347` (merge of PR 174; `main` then took only documents and the cache-tests baseline, #175 and this pull request) | [50454981982](https://github.com/AshwinSathian/weir/actions/runs/50454981982) | **All 40 jobs passed.** Full run for v1.3.0: 31 of 31 fuzz targets ran 60 minutes without a failure, repeat x100 under `-race` passed for the four package groups and the three sub-modules, `budgets` passed. |
 | 2026-10-22 | `31a9038` (head of PR 145; same code as `03db148`, the workflow change only) | [39796966321](https://github.com/AshwinSathian/weir/actions/runs/39796966321) | **Passed.** Root package only (`fuzz=false`, `pkgs=["."]`): repeat x100 under `-race`, two runs per process, in 109 minutes; `budgets` passed. With the run below, every item of docs/07 §12 that `release-gate` covers is met for the v1.2.0 code. |
 | 2026-10-22 | `03db148` | [39753002745](https://github.com/AshwinSathian/weir/actions/runs/39753002745) | fuzz: 30 of 30 targets ran 60 minutes without a failure. repeat x100 under `-race`: `internal/...`, `store/...` and `weirhttp` passed, `budgets` passed. **The root package group never finished**: twice the hosted runner "lost communication" (after 89 and 118 minutes), with no failing test in the log. On Linux the root package's race-test process grows by about 1.5 GB a run (4.1 GB after one, 7.1 GB after three), so 100 runs in one process outgrow the 16 GB runner. The workflow now runs two per process. |
 | 2026-10-13 | `0e581b1` (merge of PR 125; `v1.1.0` is tagged on `0bcedb8`, which adds documents only) | [38369566716](https://github.com/AshwinSathian/weir/actions/runs/38369566716) | **All 36 jobs passed.** Full run after the v1.1 hardening and HRD-21: 30 of 30 fuzz targets ran 60 minutes without a failure, repeat x100 under `-race` passed for the four package groups, `budgets` passed. |

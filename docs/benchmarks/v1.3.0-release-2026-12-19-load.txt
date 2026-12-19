@@ -1,0 +1,91 @@
+=== RUN   TestGCAt1MEntries
+    gc_test.go:213: 
+        gc at scale (scale 1, 12 CPU, go1.27.5)
+          entries (small / large)            10000 / 1000000
+          heap in use / live after fill      32 / 25 MiB / 2558 / 2160 MiB
+          hit ratio (paced)                  1.0000 / 1.0000
+          GC CPU per forced cycle            15.58 ms (5 cycles, every 5s) / 1312.77 ms (6 cycles, every 5s)
+          paced 20000/s p50                  6.656µs / 7.68µs
+          paced p99 with forced cycles       36.864µs / 45.056µs
+          paced max                          8.266291ms / 8.137458ms
+          saturated requests                 272217645 / 208646948
+          saturated alloc per request        800.05 B / 807.92 B
+          saturated non-GC CPU per request   2.53 µs / 3.17 µs
+          saturated natural cycles in window 4394 / 60
+          saturated GC share, runtime-reported 3.74% / 7.42%
+          saturated GC µs per request        0.46 µs / 0.47 µs
+          saturated GC share, projected      15.38% / 12.85%
+        
+--- PASS: TestGCAt1MEntries (183.35s)
+=== RUN   TestSteadyHits
+    scenarios_test.go:88: 
+        steady hits (scale 1, 12 CPU, go1.27.5)
+          requests                           113022759
+          paced target (50% of saturated)    2137191
+          achieved rate                      1883692
+          hit ratio                          1.0000
+          p50                                1.152µs
+          p99 per window                     [5.632µs 5.632µs 5.632µs 5.632µs 5.632µs 5.632µs]
+          p99 median window                  5.632µs
+          p99 overall                        5.632µs
+          max                                1.518083ms
+          origin calls after warm            0
+        
+--- PASS: TestSteadyHits (77.04s)
+=== RUN   TestSynchronizedExpiry
+    scenarios_test.go:139: 
+        synchronized expiry (scale 1, 12 CPU, go1.27.5)
+          keys                               10000
+          max-age                            1m0s
+          storing phase                      1.74s
+          elapsed                            1m20s
+          origin peak in-flight              32
+          origin peak calls/s                1455
+          limit calls/s (20%)                2000
+          refetched after storing            10000
+          client errors                      0
+          peak queue                         0
+        
+--- PASS: TestSynchronizedExpiry (81.97s)
+=== RUN   TestBustingFloodWithNormalTraffic
+    scenarios_test.go:210: 
+        busting flood plus normal traffic (scale 1, 12 CPU, go1.27.5)
+          normal p99 alone                   81.92µs
+          normal p99 under flood             90.112µs
+          normal p50 alone / flood           20.48µs / 13.312µs
+          normal hit ratio under flood       1.0000
+          flood requests / shed errors       99976 / 0
+          flood client drops                 0
+          normal offered (target ~500/s)     499/s, drops 0
+          flood peak in-flight               40
+          MaxPerPartition                    8
+          with idle slots borrowed           40
+        
+--- PASS: TestBustingFloodWithNormalTraffic (41.45s)
+=== RUN   TestOriginBrownout
+    scenarios_test.go:280: 
+        origin brownout (x20 latency) (scale 1, 12 CPU, go1.27.5)
+          2xx / total before                 12032 / 12032
+          2xx / total during                 58917 / 58917
+          2xx / total after                  20056 / 20056
+          stale served during                55649
+          client errors during               0
+          breaker open events                15
+          breaker state at end               closed
+          peak goroutines                    46
+          origin shed events                 0
+        
+--- PASS: TestOriginBrownout (47.66s)
+=== RUN   TestStoreFlap
+    scenarios_test.go:390: 
+        store flap (50% failing) (scale 1, 12 CPU, go1.27.5)
+          requests                           16320106
+          client errors                      0
+          slowest request                    33.591834ms
+          bound                              206.082409ms
+          store breaker open / closed        19 / 11
+          store errors                       283
+        
+--- PASS: TestStoreFlap (43.21s)
+PASS
+ok  	github.com/AshwinSathian/weir/loadtest	475.201s

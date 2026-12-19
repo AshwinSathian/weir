@@ -1,6 +1,6 @@
 # Weir benchmarks
 
-Updated: 2026-10-23
+Updated: 2026-12-19
 
 Benchmark and load-test results. The first section is the current state. Everything from "Earlier runs" on is the record of how the numbers got there, kept so each run can be compared with the one before it using `benchstat` ([07 §10](07-testing-strategy.md)). Every absolute number names its machine. The rendered version, with what the numbers do not show, is at [weir.ashwinsathian.com/benchmarks](https://weir.ashwinsathian.com/benchmarks/).
 
@@ -10,6 +10,8 @@ Reference machine: Apple M4 Pro, 12 cores, 24 GiB, macOS. The budgets are NFR-5 
 
 | What | Result | Budget | Run |
 |---|---|---|---|
+| `BenchmarkServeHitSmall`, `v1.3.0`, Go 1.27.5, load average 3 to 7 | 631.5 ns/op, 8 allocs/op, 608 B/op (`v1.2.0` measured 634.6 ns in the same run; no significant change) | 1.25 µs, 16 allocs | "v1.3.0 release" below |
+| Six load scenarios, `v1.3.0`, load average 3 to 7 | all pass; GC 0.47 µs per request at 1M entries | [07 §9](07-testing-strategy.md), 2 µs | "v1.3.0 release" below |
 | `BenchmarkServeHitSmall`, `v1.2.0`, Go 1.27.3, quiet machine | 614.8 ns/op, 8 allocs/op, 608 B/op (`v1.1.0` measured 636.8 ns in the same run; no significant change) | 1.25 µs, 16 allocs | "v1.2.0 release" below |
 | Six load scenarios, `v1.2.0`, quiet machine | all pass; GC 0.44 µs per request at 1M entries | [07 §9](07-testing-strategy.md), 2 µs | "v1.2.0 release" below |
 | `BenchmarkServeHitSmall`, v1.1 branch, Go 1.27.1, machine not idle | 669.1 ns/op, 8 allocs/op, 608 B/op (`main` measured 963.9 ns, 12 allocs in the same run) | 1.25 µs, 16 allocs | "v1.1 hardening" below |
@@ -26,6 +28,37 @@ make load
 ```
 
 Store the raw output next to the table when a run adds a row, so `benchstat old.txt new.txt` works without rerunning the old commit.
+
+### v1.3.0 release (2026-12-19)
+
+The reference machine (Apple M4 Pro, 12 cores), Go 1.27.5. Load average 3 to 7 during the runs (an editor and an idle virtual machine stayed open), so it was quieter than a working day but not idle. Test binaries built at the tag `v1.2.0` and at `main` `b60aaac` (the `v1.3.0` code), eight interleaved runs each, `benchstat`. Raw output: [benchmarks/v1.3.0-release-2026-12-19-v1.2.0.txt](benchmarks/v1.3.0-release-2026-12-19-v1.2.0.txt) and [benchmarks/v1.3.0-release-2026-12-19-v1.3.0.txt](benchmarks/v1.3.0-release-2026-12-19-v1.3.0.txt).
+
+| Benchmark | `v1.2.0` | `v1.3.0` | change | B/op | allocs/op |
+|---|---:|---:|---|---:|---:|
+| `BenchmarkServeHitSmall` | 634.6 ns ± 2% | 631.5 ns ± 1% | no significant change (p=0.959) | 608 | 8 |
+| `BenchmarkServeHitVary` | 1.131 µs ± 1% | 1.147 µs ± 1% | +1.46% (p<0.001) | 1 040 | 12 |
+| `BenchmarkServeMissCoalesced` | 28.46 µs ± 1% | 29.81 µs ± 2% | +4.73% (p<0.001) | 22.29 to 22.26 KiB (-0.15%) | 192 to 193.5 |
+| the same, origin calls per key | 1.000 | 1.000 | | | |
+| `BenchmarkServeHitParallel/missrate-on` | 192.4 ns ± 1% | 192.7 ns ± 2% | no significant change (p=1.000) | 608 | 8 |
+| `BenchmarkServeHitParallel/missrate-off` | 161.4 ns ± 4% | 164.2 ns ± 5% | no significant change (p=0.959) | 608 | 8 |
+| `BenchmarkServeHitExperiments/unmatched` | 905.5 ns ± 1% | 917.0 ns ± 1% | +1.28% (p=0.001) | 1.008 KiB | 11 |
+| `BenchmarkServeHitExperiments/matched-no-cookie` | 2.250 µs ± 1% | 2.412 µs ± 1% | +7.20% (p<0.001) | 2.962 to 3.040 KiB | 45 to 51 |
+| `BenchmarkServeHitExperiments/matched-valid-cookie` | 1.835 µs ± 1% | 1.979 µs ± 1% | +7.88% (p<0.001) | 2.243 to 2.306 KiB | 32 to 37 |
+
+The plain hit did not change: 632 ns, 608 B and 8 allocations, inside the hit-path budget (NFR-5). A hit that matches an experiment costs 7 to 8% more and five or six more allocations, because the downstream rewrite now removes every targeted and surrogate cache field and `Expires` (SEC-4 of the v1.2 review). The coalesced miss is 4.7% slower and makes 1.5 more allocations per request; the allocation was not traced to a single change. One origin call per key, as before.
+
+`make load`, scale 1, at `b60aaac`, 475.2 s, all six pass. Raw output: [benchmarks/v1.3.0-release-2026-12-19-load.txt](benchmarks/v1.3.0-release-2026-12-19-load.txt).
+
+| Scenario | Measured | Threshold | Result |
+|---|---|---|---|
+| steady hits | 113.0 M requests, 1 884 k/s achieved (target 2 137 k/s, 50% of saturated), hit ratio 1.0000, p50 1.2 µs, p99 5.6 µs in each of six windows, 0 origin calls after warm | ratio > 99%, median-window p99 < 200 µs | pass |
+| synchronized expiry | 10 000 keys stored in 1.7 s, all 10 000 refetched, origin peak in-flight 32, busiest second 1 455 origin calls, 0 client errors | refetch ≥ 90%, in-flight ≤ 32, ≤ 2 000 calls/s | pass |
+| busting flood plus normal | 99 976 flood requests, 0 shed, flood in-flight peak 40 (`MaxPerPartition` 8, 40 with idle slots borrowed), normal offered 499/s with 0 drops, normal p99 81.9 µs alone and 90.1 µs under flood | in-flight ≤ 40, p99 within 20% or 50 µs | pass |
+| origin brownout (×20) | 15 breaker open events, ended closed, 55 649 stale responses, every request 2xx before, during and after, peak 46 goroutines | breaker per config, stale served, no goroutine growth | pass |
+| store flap (50%) | 16.3 M requests, 0 client errors, slowest request 33.6 ms (bound 206.1 ms), store breaker 19 open / 11 closed | bounded latency, breaker cycles | pass |
+| GC at 1M entries | 808 B allocated and 0.47 µs of GC per request (0.46 µs at 10 000 entries), live heap 2 160 MiB after the fill | gate 2 µs | pass |
+
+Under the flood, normal traffic's p99 rose 10% (81.9 to 90.1 µs). In the v1.2.0 run it rose 64%, from a lower base (45.1 µs alone); both baselines move with machine load, which was higher this time.
 
 ### v1.2.0 release (2026-10-23)
 
