@@ -83,12 +83,14 @@ func (s *Store) swapOverReencoded(ctx context.Context, cl client, key string, wa
 	if err != nil {
 		return false, mapError(err)
 	}
-	e, err := store.Decode(raw, s.cfg.MaxObjectBytes)
-	if err != nil {
-		return false, nil
+	// A record that does not decode or re-encode is not prev: the swap lost.
+	e, derr := store.Decode(raw, s.cfg.MaxObjectBytes)
+	if derr != nil {
+		return false, nil //nolint:nilerr // not prev: the swap lost, which is no store error
 	}
-	if re, err := store.Encode(e); err != nil || !bytes.Equal(re, want) || bytes.Equal(raw, want) {
-		return false, nil // a different record, or the plain loss the script saw
+	re, eerr := store.Encode(e)
+	if eerr != nil || !bytes.Equal(re, want) || bytes.Equal(raw, want) {
+		return false, nil //nolint:nilerr // a different record, or the plain loss the script saw
 	}
 	swapped, err := cl.evalVarySet(ctx, key, raw, true, val, pxat)
 	if err != nil {
