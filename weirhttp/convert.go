@@ -157,11 +157,14 @@ func streamsToClient(h http.Header) bool {
 }
 
 // WriteError writes the status that weir.StatusCode maps err to, with
-// Retry-After when weir.RetryAfter has a hint. It writes nothing when the
-// client has gone away (status 499).
+// Retry-After when weir.RetryAfter has a hint. When the client has gone away
+// it writes the bare status 499 and no body, so access logs record the
+// disconnect instead of a 200 net/http would otherwise send (Caddy's
+// reverse_proxy does the same).
 func WriteError(w http.ResponseWriter, err error) {
 	code := weir.StatusCode(err)
 	if code == 499 {
+		w.WriteHeader(code)
 		return
 	}
 	if d, ok := weir.RetryAfter(err); ok {
