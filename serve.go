@@ -398,9 +398,13 @@ func (e *Engine) cacheable(ctx context.Context, c *keys.Classified, origin Origi
 			st, lk.fwd = httpcc.NeedsValidation, FwdRequest // RFC 9211 §2.2 fwd=request
 		}
 		// D-R2, RFC 5861 §3: stale is served only while a revalidation runs,
-		// and these requests may not start one (the early-refresh gate, T-8,
-		// T-31), so they validate in the foreground.
-		if st == httpcc.StaleSWR && (c.Authorized || c.ReqCC.NoStore) && !c.ReqCC.OnlyIfCached {
+		// and an Authorization request may not start one (the early-refresh
+		// gate, T-8, T-31), so it validates in the foreground; staleOK keeps
+		// the SWR window as its fallback if that fails. A request no-store is
+		// not included: any client can send one, and it would buy a fetch
+		// of its own past the cache. It is served stale and other traffic
+		// refreshes the entry.
+		if st == httpcc.StaleSWR && c.Authorized && !c.ReqCC.OnlyIfCached {
 			st = httpcc.NeedsValidation
 		}
 		switch st {

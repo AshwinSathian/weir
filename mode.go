@@ -88,6 +88,10 @@ func (e *Engine) staleOK(sp *fetchSpec, now time.Time) (staleness time.Duration,
 	}
 	ent := sp.lk.entry
 	st, staleness, ok := httpcc.Evaluate(ent, sp.lk.epoch, sp.lk.epochOK, now)
+	// D-R2: an Authorization request inside the SWR window validated in the
+	// foreground because it may not start a refresh; the window still
+	// covers it when that validation fails (FR-STL-1).
+	ok = ok || st == httpcc.StaleSWR
 	if ok || st == httpcc.Unusable || e.currentMode() != ModeStaleOnError {
 		return staleness, ok
 	}
