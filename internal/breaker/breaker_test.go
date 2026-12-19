@@ -831,3 +831,27 @@ func TestBreakerAllowPlainTakesNoProbe(t *testing.T) {
 		}
 	})
 }
+
+// FR-STL-1, CON-9: Blocked says whether a fetch for a partition would be
+// refused right now, without moving the breaker; owed refreshes use it to
+// skip the whole attempt while the breaker is open.
+func TestBreakerBlocked(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := New(partConfig(), func() float64 { return 0.5 }, nil)
+		if b.Blocked(1) {
+			t.Fatal("closed breaker blocks")
+		}
+		recordFor(b, 1, Failure, 20) // open for partition 1 only
+		if !b.Blocked(1) || b.Blocked(2) {
+			t.Fatalf("scoped open: Blocked(1) %v, Blocked(2) %v; want true, false", b.Blocked(1), b.Blocked(2))
+		}
+		time.Sleep(partConfig().OpenFor + time.Millisecond)
+		if b.Blocked(1) {
+			t.Fatal("half-open breaker blocks: a refresh may be a probe of the ramp")
+		}
+		var nb *Breaker
+		if nb.Blocked(1) {
+			t.Fatal("nil breaker blocks")
+		}
+	})
+}

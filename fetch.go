@@ -80,11 +80,13 @@ type fetchOpts struct {
 // fetch releases it like its own.
 func (e *Engine) fetch(ctx context.Context, c *keys.Classified, origin Origin, class limiter.Class, fo fetchOpts, prior *store.Entry, held *limiter.Permit) fetchResult {
 	buffered := fo.buffered
+	if held != nil {
+		// CON-15: a panic before the slot is in use (an Observer called by
+		// a breaker transition) must not leak it. Release is idempotent.
+		defer held.Release()
+	}
 	probe, err := e.breakerAdmit(ctx, c, class, fo.patient && held == nil)
 	if err != nil {
-		if held != nil {
-			held.Release()
-		}
 		if !errors.Is(err, breaker.ErrCircuitOpen) {
 			return fetchResult{err: err} // the caller left while waiting
 		}

@@ -10,6 +10,10 @@ Format: one section per release, newest first. Changes land under "Unreleased" i
 - Breaker: during the half-open ramp, a probe failing after another path's probe succeeded reopens the breaker only once `MinPartitions` paths' probes have failed in that period.
 - Limiter: waiters queue in one FIFO per path, and a freed slot goes round the paths in turn. The last quarter of `Limiter.MaxQueue` is kept for paths with fewer than `MaxPerPartition` waiters. At the defaults four cache-busting floods held every slot and every queue place, and a request for any other path was shed at once; it now waits its turn and is served when the first flooded fetch ends. A release costs about 2.5 µs with 6,144 parked waiters, where it walked them all (20 µs).
 - Breaker: a request with a body is never a half-open probe; while half-open it gets `ErrCircuitOpen`. Four clients stalling their uploads held the single probe and kept a recovered origin behind an open breaker.
+- Stale-while-revalidate: while the breaker is open for the entry's path, a stale hit starts no background refresh (dropped as `circuit-open`). Before, each stale hit started a goroutine and a limiter wait only for the breaker to refuse it.
+- Coalescing: a follower of a background refresh waits for that refresh's own bound (`Timeouts.Background`), not `Timeouts.Origin`, before fetching for itself.
+- Shared streams: a reader moved off a shared stream resumes under its own request's context (values, and cancellation when its client leaves), never after `Close`, and only once.
+- A panic in background work (an owed refresh, a warm worker) is recovered and logged, and its limiter slot is released. Before, a panicking `Observer` in that work crashed the process.
 
 ## v1.2.0 (2026-10-22)
 

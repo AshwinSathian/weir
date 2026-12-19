@@ -1,6 +1,7 @@
 package weir
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -23,9 +24,9 @@ const shareLagGrace = time.Second
 var errSharedTooSlow = errors.New("weir: client too slow for a shared stream")
 
 // resumeFunc fetches the rest of the body from off, on a request of its own,
-// for the reader whose request is c, moved off the stream. Nil when the
-// response cannot be resumed.
-type resumeFunc func(c *keys.Classified, off int64) (io.ReadCloser, error)
+// for the reader whose request is c and whose request context is ctx, moved
+// off the stream. Nil when the response cannot be resumed.
+type resumeFunc func(ctx context.Context, c *keys.Classified, off int64) (io.ReadCloser, error)
 
 // sharedStream gives one over-size origin body to every request that waited
 // on its flight (FR-COA-10, T-18). Readers pull: the reader that needs bytes
@@ -100,15 +101,16 @@ func (s *sharedStream) closeIfUnused() {
 // those bytes are gone because readers went ahead while this one was slow to
 // attach; the caller then fetches for itself.
 // c is the request the reader serves: a resume is charged to its partition
-// and host, not to the creator's.
-func (s *sharedStream) attach(c *keys.Classified) *sharedReader {
+// and host, not to the creator's. ctx is that request's context: the reader
+// is its response body and lives no longer than it.
+func (s *sharedStream) attach(ctx context.Context, c *keys.Classified) *sharedReader {
 	s.mu.Lock()
 	s.pending--
 	if s.base > 0 || s.closed {
 		s.unlockAndMaybeClose()
 		return nil
 	}
-	r := &sharedReader{s: s, c: c}
+	r := &sharedReader{s: s, ctx: ctx, c: c}
 	s.readers[r] = struct{}{}
 	s.mu.Unlock()
 	return r
@@ -176,12 +178,17 @@ func (s *sharedStream) moveOffSlowest() {
 // sharedReader is one request's view of a sharedStream. After it is moved
 // off, own carries the rest of the body when it could resume.
 type sharedReader struct {
-	s        *sharedStream
+	s *sharedStream
+	// ctx is the reader's own request context, kept for a resume: the reader
+	// is that request's response body, so it never outlives the request
+	// (FR-COA-9).
+	ctx      context.Context
 	c        *keys.Classified
 	off      int64
 	movedOff bool
 	done     bool
 	own      io.ReadCloser
+	failed   bool // a resume failed; the reader stays cut off, with no second fetch
 }
 
 func (r *sharedReader) Read(p []byte) (int, error) {
@@ -248,11 +255,12 @@ func (r *sharedReader) Read(p []byte) (int, error) {
 // the body is closed here instead of being kept.
 func (r *sharedReader) resumeOwn(p []byte) (int, error) {
 	s := r.s
-	if s.resume == nil {
+	if s.resume == nil || r.failed {
 		return 0, errSharedTooSlow
 	}
-	own, err := s.resume(r.c, r.off)
+	own, err := s.resume(r.ctx, r.c, r.off)
 	if err != nil {
+		r.failed = true // only the reading goroutine touches failed
 		return 0, errSharedTooSlow
 	}
 	s.mu.Lock()

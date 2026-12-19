@@ -2,6 +2,7 @@ package weir
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -45,7 +46,7 @@ func TestSharedStreamReadersGetWholeBody(t *testing.T) {
 		var wg sync.WaitGroup
 		var maxHeld atomic.Int64
 		for range 3 {
-			r := s.attach(nil)
+			r := s.attach(context.Background(), nil)
 			if r == nil {
 				t.Fatal("attach failed")
 			}
@@ -89,7 +90,7 @@ func TestSharedStreamDetachesSlowReader(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		body := bytes.Repeat([]byte("x"), 1<<20)
 		s, src := newTestShare(body, 64<<10, 2)
-		fast, slow := s.attach(nil), s.attach(nil)
+		fast, slow := s.attach(context.Background(), nil), s.attach(context.Background(), nil)
 		start := time.Now()
 		n, err := io.Copy(io.Discard, fast)
 		if err != nil || n != int64(len(body)) {
@@ -116,11 +117,11 @@ func TestSharedStreamLateAttach(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		body := bytes.Repeat([]byte("y"), 10_000)
 		s, _ := newTestShare(body, 1<<20, 2)
-		first := s.attach(nil)
+		first := s.attach(context.Background(), nil)
 		if n, err := io.Copy(io.Discard, first); err != nil || n != int64(len(body)) {
 			t.Fatalf("first: %d, %v", n, err)
 		}
-		second := s.attach(nil)
+		second := s.attach(context.Background(), nil)
 		if second == nil {
 			t.Fatal("a counted request could not attach")
 		}
@@ -131,14 +132,14 @@ func TestSharedStreamLateAttach(t *testing.T) {
 		second.Close()
 
 		s2, src2 := newTestShare(body, 1<<20, 1)
-		r := s2.attach(nil)
+		r := s2.attach(context.Background(), nil)
 		if _, err := io.Copy(io.Discard, r); err != nil {
 			t.Fatal(err)
 		}
 		s2.mu.Lock()
 		s2.pending = 1 // an uncounted latecomer
 		s2.mu.Unlock()
-		if s2.attach(nil) != nil {
+		if s2.attach(context.Background(), nil) != nil {
 			t.Fatal("a request attached after the first bytes were dropped")
 		}
 		r.Close()
@@ -173,7 +174,7 @@ func TestSharedStreamDetachesDrippingReader(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		body := bytes.Repeat([]byte("x"), 1<<20)
 		s, _ := newTestShare(body, 64<<10, 2)
-		fast, drip := s.attach(nil), s.attach(nil)
+		fast, drip := s.attach(context.Background(), nil), s.attach(context.Background(), nil)
 		done := make(chan error, 1)
 		go func() {
 			p := make([]byte, 16)
@@ -202,7 +203,7 @@ func TestSharedStreamSlowSteadyReaderCostsOneGrace(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		body := bytes.Repeat([]byte("x"), 1<<20)
 		s, _ := newTestShare(body, 64<<10, 2)
-		fast, slow := s.attach(nil), s.attach(nil)
+		fast, slow := s.attach(context.Background(), nil), s.attach(context.Background(), nil)
 		exited := make(chan struct{})
 		go func() {
 			defer close(exited)
@@ -237,12 +238,12 @@ func TestSharedStreamMovedOffReaderResumes(t *testing.T) {
 		}
 		var resumedAt atomic.Int64
 		resumedAt.Store(-1)
-		resume := func(_ *keys.Classified, off int64) (io.ReadCloser, error) {
+		resume := func(_ context.Context, _ *keys.Classified, off int64) (io.ReadCloser, error) {
 			resumedAt.Store(off)
 			return io.NopCloser(bytes.NewReader(body[off:])), nil
 		}
 		s, _ := newTestShareResume(body, 64<<10, 2, resume)
-		fast, slow := s.attach(nil), s.attach(nil)
+		fast, slow := s.attach(context.Background(), nil), s.attach(context.Background(), nil)
 		var got bytes.Buffer
 		p := make([]byte, 1000)
 		n, _ := slow.Read(p) // a little, then it stalls
@@ -272,14 +273,14 @@ func TestSharedStreamCloseDuringResume(t *testing.T) {
 		arrived := make(chan struct{})
 		proceed := make(chan struct{})
 		var resumed closeCount
-		resume := func(_ *keys.Classified, off int64) (io.ReadCloser, error) {
+		resume := func(_ context.Context, _ *keys.Classified, off int64) (io.ReadCloser, error) {
 			close(arrived)
 			<-proceed
 			resumed.Reader = bytes.NewReader(body[off:])
 			return &resumed, nil
 		}
 		s, _ := newTestShareResume(body, 64<<10, 2, resume)
-		fast, slow := s.attach(nil), s.attach(nil)
+		fast, slow := s.attach(context.Background(), nil), s.attach(context.Background(), nil)
 		if _, err := io.Copy(io.Discard, fast); err != nil {
 			t.Fatal(err)
 		}
@@ -298,5 +299,33 @@ func TestSharedStreamCloseDuringResume(t *testing.T) {
 			t.Fatal("the resumed body was not closed")
 		}
 		fast.Close()
+	})
+}
+
+// FR-COA-10: a moved-off reader whose resume failed stays cut off. Each
+// later Read returns errSharedTooSlow without a second origin fetch.
+func TestSharedStreamFailedResumeIsNotRetried(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		body := bytes.Repeat([]byte("r"), 1<<20)
+		var calls atomic.Int32
+		resume := func(context.Context, *keys.Classified, int64) (io.ReadCloser, error) {
+			calls.Add(1)
+			return nil, errors.New("weir: origin down")
+		}
+		s, _ := newTestShareResume(body, 64<<10, 2, resume)
+		fast, slow := s.attach(context.Background(), nil), s.attach(context.Background(), nil)
+		if _, err := io.Copy(io.Discard, fast); err != nil {
+			t.Fatal(err)
+		}
+		for range 5 {
+			if _, err := slow.Read(make([]byte, 10)); !errors.Is(err, errSharedTooSlow) {
+				t.Fatalf("read after failed resume: %v", err)
+			}
+		}
+		if n := calls.Load(); n != 1 {
+			t.Fatalf("%d resume fetches, want 1", n)
+		}
+		fast.Close()
+		slow.Close()
 	})
 }

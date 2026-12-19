@@ -310,7 +310,7 @@ func TestEveryEventKindEmitted(t *testing.T) {
 
 	scenario("coalescing", weir.Config{
 		Coalesce: weir.CoalesceConfig{FollowerMaxWait: time.Second},
-		Timeouts: weir.TimeoutsConfig{Origin: 2 * time.Second},
+		Timeouts: weir.TimeoutsConfig{Origin: 2 * time.Second, Background: 2 * time.Second}, // the follower bound uses the longer of the two (FR-COA-4)
 		Limiter:  weir.LimiterConfig{MaxQueueWait: time.Second},
 	}, func(t *testing.T, cfg weir.Config, l *eventLog) {
 		to := testorigin.NewChecked(t, 64, 16)
@@ -347,7 +347,7 @@ func TestEveryEventKindEmitted(t *testing.T) {
 		if n := l.count(weir.EvCoalesceTimeout); n != 1 {
 			t.Errorf("EvCoalesceTimeout events at FollowerMaxWait = %d, want 1", n)
 		}
-		time.Sleep(10 * time.Second) // past Timeouts.Origin + 2 x MaxQueueWait
+		time.Sleep(10 * time.Second) // past max(Origin, Background) + 2 x MaxQueueWait
 		synctest.Wait()
 		seen.want(t, l, weir.EvCoalesceTimeout, "direct")
 		close(gate)

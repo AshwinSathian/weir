@@ -183,6 +183,19 @@ func (b *Breaker) Peek() State {
 	return b.state
 }
 
+// Blocked reports whether a fetch for partition part would be refused now
+// because the breaker is open for it, without moving the breaker or calling
+// onChange. A half-open breaker blocks nothing here: the fetch may be a
+// probe. Owed refreshes use it to skip the attempt (FR-STL-1, CON-9).
+func (b *Breaker) Blocked(part uint64) bool {
+	if b == nil {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.state == Open && time.Now().Before(b.openUntil) && (!b.scoped || has(b.scope[:b.nscope], part))
+}
+
 // Allow is AllowFor without a partition.
 func (b *Breaker) Allow() (Probe, error) { return b.AllowFor(0) }
 
