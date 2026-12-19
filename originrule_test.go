@@ -2,6 +2,7 @@ package weir
 
 import (
 	"go/ast"
+	"go/build"
 	"go/importer"
 	"go/parser"
 	"go/token"
@@ -30,6 +31,12 @@ func TestOriginReachedOnlyThroughFetch(t *testing.T) {
 		Selections: map[*ast.SelectorExpr]*types.Selection{},
 		Types:      map[ast.Expr]types.TypeAndValue{},
 	}
+	// The source importer reads build.Default. Type-checking needs no cgo,
+	// and with it on, net fails to import where no C compiler targets
+	// GOARCH (the 386 job in CI).
+	cgo := build.Default.CgoEnabled
+	build.Default.CgoEnabled = false
+	defer func() { build.Default.CgoEnabled = cgo }()
 	conf := types.Config{Importer: importer.ForCompiler(fset, "source", nil)}
 	pkg, err := conf.Check("github.com/AshwinSathian/weir", fset, files, info)
 	if err != nil {
