@@ -12,7 +12,6 @@ Next release: not planned. The measurement items from 2026-10-23 (control CPU in
 ## Waiting on Ashwin
 
 - Settings only the owner can change (CLAUDE.md forbids sessions from touching rulesets): require code-owner review in `protect-main` so CODEOWNERS takes effect, and add a tag ruleset that stops `v*` tags being moved or deleted (CI-2 of the v1.2 review).
-- Deploy the site after the v1.3.0 release (`make site-deploy BRANCH=main`), if the session did not.
 
 ## Notes for the next session
 
