@@ -1,7 +1,7 @@
 // RELEASED=false shows the pre-release banner and the rc install lines.
 export const RELEASED = true
-export const VERSION = 'v1.3.0'
-export const RC_VERSION = 'v1.3.0-rc.1'
+export const VERSION = 'v1.3.1'
+export const RC_VERSION = 'v1.3.1-rc.1'
 export const SHOWN_VERSION = RELEASED ? VERSION : RC_VERSION
 
 export const MODULE = 'github.com/AshwinSathian/weir'

@@ -1,7 +1,7 @@
 # Status
 
 Updated: 2026-12-19
-Phase: v1.3.0 released 2026-12-19 (tags `v1.3.0`, `observe/prom/v1.3.0`, `store/valkey/v1.3.0`, `caddy/v1.3.0`; branch `release/v1.3.0`; GitHub release published). The fixes for the adversarial review of v1.2.0 (34 cards, docs/cards/23-review-v1.3.md) are in it.
+Phase: v1.3.1 released 2026-12-19 (tags `v1.3.1`, `observe/prom/v1.3.1`, `store/valkey/v1.3.1`, `caddy/v1.3.1`; branch `release/v1.3.1`; GitHub release published). No code change from v1.3.0, which has the fixes for the adversarial review of v1.2.0 (34 cards, docs/cards/23-review-v1.3.md); v1.3.1 publishes the retraction of every release candidate.
 Current card: none
 Card state: ready
 Branch: main

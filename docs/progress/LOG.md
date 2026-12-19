@@ -183,3 +183,11 @@ Entry template for new sessions:
 - Deviations: CI fixes found after the review merge: README threat count (site-check) and the 386 origin-rule test (cgo off for the source importer). Load and benchmarks ran at load average 3 to 7, not idle; benchmarks.md says so. Install lines moved in the step-1 PR as v1.2.0 did, although release.md step 10 says after the tag; site-check needs them in step.
 - Follow-ups: owner-only ruleset settings under "Waiting on Ashwin"; release.md step 10 wording on the README install block.
 - Context: one long orchestrating session.
+
+## 2026-12-19 · v1.3.1 release · done
+- Branch / PR: #180 (retract blocks), #181 (CHANGELOG date, install lines, `v1.3.1-rc.1` retracted ahead) merged; this pull request records the release
+- Done: v1.3.1 tagged for all four modules after a `v1.3.1-rc.1` rehearsal on the throwaway branch `rc/v1.3.1-rc.1` (deleted); GitHub release; `caddy-published` and `site/data/release.ts` moved to v1.3.1. The retractions are live: `@latest` is v1.3.1 for every module, `go list -m -versions` lists no candidate, and `go get` of one warns with the rationale.
+- Tests: no Go change since v1.3.0, so the gate of run 50454981982 stands. `make vuln` clean apart from the allowlist; `make release-check` and the `GOWORK=off` race tests of the three sub-modules before each `caddy` tag; `make release-smoke` for the rc and for v1.3.1; pkg.go.dev shows Apache-2.0 for all four.
+- Deviations: no `make load`, benchmarks or runbook 7.8 run, because the code is identical to v1.3.0, where all three passed.
+- Follow-ups: none new; the owner-only ruleset settings stay under "Waiting on Ashwin".
+- Context: low.
