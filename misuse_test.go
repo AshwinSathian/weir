@@ -104,8 +104,11 @@ func TestNilArgumentsRefused(t *testing.T) {
 			"Serve nil origin":  func() error { _, err := e.Serve(t.Context(), getReq("/a"), nil); return err },
 			"Warm nil ctx":      func() error { _, err := e.Warm(nilCtx, slices.Values([]*weir.Request{getReq("/a")}), o); return err },
 			"Warm nil requests": func() error { _, err := e.Warm(t.Context(), nil, o); return err },
-			"Warm nil origin":   func() error { _, err := e.Warm(t.Context(), slices.Values([]*weir.Request{getReq("/a")}), nil); return err },
-			"empty Purge":       func() error { return e.Purge(t.Context(), weir.Purge{}) },
+			"Warm nil origin": func() error {
+				_, err := e.Warm(t.Context(), slices.Values([]*weir.Request{getReq("/a")}), nil)
+				return err
+			},
+			"empty Purge": func() error { return e.Purge(t.Context(), weir.Purge{}) },
 		} {
 			if err := call(); !errors.Is(err, weir.ErrInvalidRequest) {
 				t.Errorf("%s = %v, want ErrInvalidRequest", name, err)
