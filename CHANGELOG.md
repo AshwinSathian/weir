@@ -6,6 +6,7 @@ Format: one section per release, newest first. Changes land under "Unreleased" i
 
 ### Fixed
 
+- Hit-for-miss: behind a marker, a response whose headers already refuse storage (`private`, `no-store`, `Set-Cookie`) was read whole before the client got a byte, on every request. It now streams from its headers on; one whose headers allow storage is still read and stored.
 - Store breaker: any success reset the failure count, so a store failing most calls but not all never opened the breaker and every request paid `Timeouts.Store`; and when an open period ended every concurrent call went to the store at once. A failure now adds 2 to a score and a success takes 1, opening at 10 (5 failures in a row, as before, or more than a third of calls failing), and one probe call, detached from its caller's cancellation, tests the store after each open period.
 - Purge: a request whose fetch was in flight when a hard purge landed could still be answered with the purged body under stale-if-error, a coalescing timeout, shedding or an open breaker, because the fallback judged the epoch its lookup had read. The fallback now reads the epoch again.
 - Eager purge: the scrub ran under `Timeouts.Store` (50 ms by default) whatever deadline the caller passed, so `Purge{Hard, Eager}` against a Valkey store with more than a few thousand keys returned `ErrUnavailable` with a partial count. It now runs under the caller's context.

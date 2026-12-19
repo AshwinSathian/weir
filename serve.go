@@ -475,7 +475,7 @@ func (e *Engine) fetchStored(ctx context.Context, sp *fetchSpec, origin Origin) 
 		_, stale := e.staleOK(sp, time.Now())
 		patient = !stale
 	}
-	fo := fetchOpts{buffered: !sp.lk.oversize, patient: patient}
+	fo := fetchOpts{buffered: !sp.lk.oversize, patient: patient, streamRefused: sp.lk.marker}
 	fr := &flightResult{fetchResult: e.fetch(ctx, c, origin, sp.class, fo, prior, sp.permit)}
 	if fr.notMod && e.hardPurgedSince(ctx, prior) {
 		// FR-PRG-3, FR-PRG-7: a hard purge after prior was stored makes it
@@ -512,6 +512,11 @@ func (e *Engine) fetchStored(ctx context.Context, sp *fetchSpec, origin Origin) 
 	switch {
 	case res.stream: // FR-STR-1
 		emit(e.cfg.Observer, Event{Kind: EvNotStored, Time: res.respTime, Partition: c.Partition, Reason: "stream"})
+	case res.refused != nil: // behind a marker, the headers refused storage: streamed (PERF-2)
+		emit(e.cfg.Observer, Event{Kind: EvNotStored, Time: res.respTime, Partition: c.Partition, Reason: res.refused.reason})
+		if res.refused.responseDriven { // renew the marker, as storeResponse would
+			e.setMarker(context.WithoutCancel(ctx), sp, supersedes(sp, res.resp.StatusCode, false), res.respTime, false)
+		}
 	case res.unbuffered: // fetched behind an over-size marker: nothing to store
 		emit(e.cfg.Observer, Event{Kind: EvNotStored, Time: res.respTime, Partition: c.Partition, Reason: "too-large"})
 		e.markShareable(c, fr)
