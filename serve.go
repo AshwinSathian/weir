@@ -3,8 +3,6 @@ package weir
 import (
 	"context"
 	"errors"
-	"io"
-	"maps"
 	"net/http"
 	"slices"
 	"strconv"
