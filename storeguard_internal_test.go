@@ -21,12 +21,20 @@ type guardStore struct {
 	ent   *store.Entry
 	block bool
 	calls atomic.Int64
+	wait  chan struct{} // when set, Get waits for it (or its context) and then answers
 }
 
 func (s *guardStore) Info() store.Info { return store.Info{Remote: true} }
 
 func (s *guardStore) Get(ctx context.Context, _ store.Key) (*store.Entry, error) {
 	s.calls.Add(1)
+	if s.wait != nil {
+		select {
+		case <-s.wait:
+		case <-ctx.Done():
+			return nil, fmt.Errorf("guard: %w: %w", store.ErrUnavailable, ctx.Err())
+		}
+	}
 	if s.block {
 		<-ctx.Done()
 		return nil, fmt.Errorf("guard: %w: %w", store.ErrUnavailable, ctx.Err())
@@ -221,6 +229,32 @@ func TestPendingInvalidationsBounded(t *testing.T) {
 	})
 }
 
+// D-R3: a floor carries the mode of what it dropped. Soft (group)
+// epochs past the bound leave a soft floor, so stale-if-error still covers
+// the entries; only a dropped invalid epoch makes the floor invalid.
+func TestPendingFloorKeepsMode(t *testing.T) {
+	s := &recordEpochs{}
+	s.fail.Store(true)
+	g := newStoreGuard(s, time.Second, nil)
+	at := time.Unix(1000, 0)
+	tagOf := func(i int) (tag store.Tag) {
+		tag[0], tag[1], tag[2] = byte(i), byte(i>>8), 1
+		return tag
+	}
+	for i := range pendingMax + 5 {
+		g.invalidateEpoch(context.Background(), tagOf(i), store.Epoch{At: at, Mode: store.EpochSoft})
+	}
+	other := store.Tag{9, 9, 9}
+	ep, ok := g.withPending([]store.Tag{store.TagGlobal(), other}, at, store.Epoch{}, false)
+	if !ok || ep.Mode != store.EpochSoft {
+		t.Fatalf("floor after soft overflow = %v %v, want soft", ep, ok)
+	}
+	g.invalidateEpoch(context.Background(), tagOf(pendingMax+9), store.Epoch{At: at, Mode: store.EpochInvalid})
+	if ep, _ = g.withPending([]store.Tag{other}, at, store.Epoch{}, false); ep.Mode != store.EpochInvalid {
+		t.Fatalf("floor after an invalid overflow = %v, want invalid", ep.Mode)
+	}
+}
+
 // recordEpochs counts written epochs and whether one was on the global tag.
 type recordEpochs struct {
 	store.Store
@@ -317,6 +351,38 @@ func TestStoreGuardHalfOpenProbe(t *testing.T) {
 		wg.Wait()
 		if n := s.calls.Load(); n != 1 {
 			t.Fatalf("%d calls reached the store after the open period, want 1 probe", n)
+		}
+	})
+}
+
+// FR-STF-2: the half-open probe gets the store's verdict even when its
+// caller leaves. Before, a cancelled probe used it up without one, so
+// clients that cancel could keep the breaker open.
+func TestStoreGuardProbeSurvivesCallerCancel(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &guardStore{err: errors.New("down")}
+		g := newStoreGuard(s, 50*time.Millisecond, nil)
+		for range storeBreakerFails {
+			_, _ = g.get(t.Context(), store.Key{})
+		}
+		time.Sleep(2 * time.Second)
+		s.err, s.wait = store.ErrNotFound, make(chan struct{})
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() {
+			_, _ = g.get(ctx, store.Key{})
+			close(done)
+		}()
+		synctest.Wait()
+		cancel()
+		close(s.wait) // the store answers after the caller left
+		<-done
+		synctest.Wait()
+		if _, err := g.get(t.Context(), store.Key{}); !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("next call = %v, want it to reach the store (breaker closed by the probe)", err)
+		}
+		if n := g.fails.Load(); n != 0 {
+			t.Fatalf("score = %d after a successful probe, want 0", n)
 		}
 	})
 }

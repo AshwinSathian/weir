@@ -51,13 +51,13 @@ type storeGuard struct {
 
 	// Invalidation epochs whose write failed (D-R3), applied to this
 	// engine's lookups and retried until the store takes them. Bounded by
-	// pendingMax; past it a local floor invalidates this node's older
-	// entries instead.
+	// pendingMax; past it a local floor per mode applies to this node's
+	// older entries instead, never cleared and never written to the store.
 	pmu      sync.Mutex
 	pend     map[store.Tag]store.Epoch
-	floor    time.Time // local invalid floor past pendingMax; never written to the store
+	floor    [store.EpochHard + 1]time.Time // per mode: local floors past pendingMax; never written to the store
 	hasFloor bool
-	npend    atomic.Int32 // len(pend), plus 1 once a floor exists; read without pmu on every epoch check
+	active   atomic.Bool  // pend or a floor is non-empty; read without pmu on every epoch check
 	retryAt  atomic.Int64 // unix nanoseconds before which no retry starts
 	spawn    func(func(context.Context)) bool
 }
@@ -124,7 +124,7 @@ func (g *storeGuard) del(ctx context.Context, k store.Key) error {
 // lock is store.Locker.Lock under the same gate. The caller has checked
 // g.locker.
 func (g *storeGuard) lock(ctx context.Context, k store.Key, ttl time.Duration) (func(), bool, error) {
-	ctx, cancel, err := g.enter(ctx)
+	ctx, cancel, err := g.enterNoProbe(ctx)
 	if err != nil {
 		return nil, false, err
 	}
@@ -135,7 +135,7 @@ func (g *storeGuard) lock(ctx context.Context, k store.Key, ttl time.Duration) (
 
 // held is store.Locker.Held under the same gate.
 func (g *storeGuard) held(ctx context.Context, k store.Key) (bool, error) {
-	ctx, cancel, err := g.enter(ctx)
+	ctx, cancel, err := g.enterNoProbe(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -220,10 +220,13 @@ func (g *storeGuard) invalidateEpoch(ctx context.Context, t store.Tag, ep store.
 		// It is never written to the store, so a client flooding distinct
 		// URIs during a store blip cannot invalidate every node's cache.
 		// Other nodes miss these invalidations (06 T-29).
-		if !g.hasFloor || ep.At.After(g.floor) {
-			g.floor, g.hasFloor = ep.At, true
+		// One floor per mode, so a dropped soft (group) epoch keeps its
+		// stale windows and only a dropped invalid epoch forces validation.
+		if int(ep.Mode) < len(g.floor) && ep.At.After(g.floor[ep.Mode]) {
+			g.floor[ep.Mode] = ep.At
 		}
-		g.npend.Store(int32(len(g.pend)) + 1)
+		g.hasFloor = true
+		g.active.Store(true)
 		g.pmu.Unlock()
 		emit(g.obs, Event{Kind: EvStoreError, Time: time.Now(), Reason: "pending-overflow"})
 		return
@@ -231,15 +234,8 @@ func (g *storeGuard) invalidateEpoch(ctx context.Context, t store.Tag, ep store.
 	if p, ok := g.pend[t]; !ok || severer(ep, p) {
 		g.pend[t] = ep
 	}
-	g.npend.Store(int32(len(g.pend)) + b2i(g.hasFloor))
+	g.active.Store(len(g.pend) > 0 || g.hasFloor)
 	g.pmu.Unlock()
-}
-
-func b2i(b bool) int32 {
-	if b {
-		return 1
-	}
-	return 0
 }
 
 // severer reports whether a outranks b as NewestEpoch ranks them: the more
@@ -254,7 +250,7 @@ func severer(a, b store.Epoch) bool {
 // withPending folds the pending epochs of tags into the store's answer, and
 // starts a retry of all of them at most once per pendingRetry.
 func (g *storeGuard) withPending(tags []store.Tag, since time.Time, ep store.Epoch, ok bool) (store.Epoch, bool) {
-	if g.npend.Load() == 0 {
+	if !g.active.Load() {
 		return ep, ok
 	}
 	g.pmu.Lock()
@@ -263,8 +259,10 @@ func (g *storeGuard) withPending(tags []store.Tag, since time.Time, ep store.Epo
 			ep, ok = p, true
 		}
 	}
-	if fl := (store.Epoch{At: g.floor, Mode: store.EpochInvalid}); g.hasFloor && !fl.At.Before(since) && (!ok || severer(fl, ep)) {
-		ep, ok = fl, true
+	for m, at := range g.floor {
+		if fl := (store.Epoch{At: at, Mode: store.EpochMode(m)}); !at.IsZero() && !at.Before(since) && (!ok || severer(fl, ep)) {
+			ep, ok = fl, true
+		}
 	}
 	retry := len(g.pend) > 0
 	g.pmu.Unlock()
@@ -292,7 +290,7 @@ func (g *storeGuard) retryPending(ctx context.Context) {
 		if g.pend[t] == ep {
 			delete(g.pend, t)
 		}
-		g.npend.Store(int32(len(g.pend)) + b2i(g.hasFloor))
+		g.active.Store(len(g.pend) > 0 || g.hasFloor)
 		g.pmu.Unlock()
 	}
 }
@@ -303,7 +301,7 @@ func (g *storeGuard) retryPending(ctx context.Context) {
 // that must not turn every lookup into a miss or lock out Purge{All}. A
 // store that is really down is counted by the requests that find it so.
 func (g *storeGuard) purgeEpoch(ctx context.Context, t store.Tag, ep store.Epoch) error {
-	ctx, cancel, err := g.enter(ctx)
+	ctx, cancel, err := g.enterNoProbe(ctx)
 	if err != nil {
 		return err
 	}
@@ -324,7 +322,7 @@ func (g *storeGuard) purgeEpoch(ctx context.Context, t store.Tag, ep store.Epoch
 // written, so a failed scrub costs memory, not correctness. The caller has
 // checked that s implements it.
 func (g *storeGuard) scrub(ctx context.Context, sc store.Scrubber, tags []store.Tag) (int, error) {
-	if g.isOpen() {
+	if open, _ := g.gate(false); open {
 		return 0, store.ErrUnavailable
 	}
 	n, err := sc.Scrub(ctx, tags)
@@ -339,9 +337,29 @@ func noCancel() {}
 
 // enter refuses the call while the breaker is open and adds the remote
 // deadline. In-process stores get ctx as is, so the hit path allocates no
-// timer (FR-STF-1).
+// timer (FR-STF-1). The half-open probe runs on a context detached from
+// its caller, with the store deadline: a caller that leaves must not use up
+// the probe without a verdict, or clients that cancel could keep the
+// breaker open.
 func (g *storeGuard) enter(ctx context.Context) (context.Context, context.CancelFunc, error) {
-	if g.isOpen() {
+	open, probe := g.gate(true)
+	if open {
+		return nil, nil, store.ErrUnavailable
+	}
+	if probe {
+		ctx = context.WithoutCancel(ctx)
+	} else if !g.remote {
+		return ctx, noCancel, nil
+	}
+	ctx, cancel := context.WithTimeoutCause(ctx, g.timeout, errStoreTimeout)
+	return ctx, cancel, nil
+}
+
+// enterNoProbe is enter for calls whose outcome is not counted both ways
+// (purgeEpoch, lock, held): they are refused while the breaker is open but
+// never become the probe, which needs a verdict.
+func (g *storeGuard) enterNoProbe(ctx context.Context) (context.Context, context.CancelFunc, error) {
+	if open, _ := g.gate(false); open {
 		return nil, nil, store.ErrUnavailable
 	}
 	if !g.remote {
@@ -351,22 +369,26 @@ func (g *storeGuard) enter(ctx context.Context) (context.Context, context.Cancel
 	return ctx, cancel, nil
 }
 
-// isOpen reports whether the breaker refuses calls now. When an open
-// period has ended, the first call through is the probe: the others are
+// gate reports whether the breaker refuses a call now. When an open period
+// has ended and canProbe is set, this call is the probe: the others are
 // refused until it answers or the store deadline passes (FR-STF-2), so a
 // store that is still down costs one timed-out call, not one per request.
-func (g *storeGuard) isOpen() bool {
+// Calls that cannot probe pass once the period has ended.
+func (g *storeGuard) gate(canProbe bool) (open, probe bool) {
 	if g.fails.Load() < storeBreakerScore {
-		return false
+		return false, false
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	now := time.Now()
 	if now.Before(g.openTil) {
-		return true
+		return true, false
+	}
+	if !canProbe {
+		return false, false
 	}
 	g.probing, g.openTil = true, now.Add(g.timeout)
-	return false
+	return false, true
 }
 
 // exit counts err toward the breaker. ErrNotFound is a success (FR-STF-4).
