@@ -57,11 +57,15 @@ func TestClientFloodLeavesOthersServed(t *testing.T) {
 	})
 }
 
-// T-11: the flood without the cap, for the difference.
+// T-11: the flood without the cap, for the difference. The origin takes
+// longer than MaxQueueWait (5s): with equal times, the first slots freed
+// and every waiter's timeout fell in the same instant, and the order in
+// which their goroutines ran decided whether the other client's miss got a
+// slot (it did once, on the 386 CI job).
 func TestClientFloodWithoutCap(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		o := testorigin.New()
-		o.Default(testorigin.Behavior{Delay: 5 * time.Second, Header: http.Header{"Cache-Control": {"max-age=60"}}, Body: []byte("ok")})
+		o.Default(testorigin.Behavior{Delay: 10 * time.Second, Header: http.Header{"Cache-Control": {"max-age=60"}}, Body: []byte("ok")})
 		e := newEngine(t, cacheCfg)
 		defer closeEngine(t, e)
 
@@ -74,8 +78,8 @@ func TestClientFloodWithoutCap(t *testing.T) {
 			})
 		}
 		synctest.Wait()
-		if r := <-serveTimed(t, e, clientReq("198.51.100.7", "/legit"), o); !errors.Is(r.err, weir.ErrShed) {
-			t.Fatalf("another client's miss with the cap off: %v, want ErrShed", r.err)
+		if r := <-serveTimed(t, e, clientReq("198.51.100.7", "/legit"), o); !errors.Is(r.err, weir.ErrShed) || r.elapsed != 5*time.Second {
+			t.Fatalf("another client's miss with the cap off: %v after %v, want ErrShed after MaxQueueWait", r.err, r.elapsed)
 		}
 		wg.Wait()
 	})
