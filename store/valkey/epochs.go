@@ -73,9 +73,11 @@ func (s *Store) retryOnce(ctx context.Context, f func() error) error {
 }
 
 // isNetworkError reports an error worth one retry: not a server reply, not a
-// context ending, not a closing client.
+// context ending, not a closing client. Not a missing replica
+// acknowledgement either: the write landed on the primary, and a second
+// WAIT that outlasts a slow replica would report it as replicated (STO-13).
 func isNetworkError(err error) bool {
-	if err == nil || errors.Is(err, errSeedChanged) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, valkey.ErrClosing) {
+	if err == nil || errors.Is(err, errSeedChanged) || errors.Is(err, errNoReplicaAck) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, valkey.ErrClosing) {
 		return false
 	}
 	_, server := valkey.IsValkeyErr(err)
