@@ -1,0 +1,104 @@
+goos: darwin
+goarch: arm64
+pkg: github.com/AshwinSathian/weir
+cpu: Apple M4 Pro
+BenchmarkServeHitSmall-12          	 1878241	       634.4 ns/op	     608 B/op	       8 allocs/op
+BenchmarkServeHitVary-12           	 1000000	      1128 ns/op	    1040 B/op	      12 allocs/op
+BenchmarkServeMissCoalesced-12     	   42434	     28119 ns/op	         1.000 origin-calls/op	   22873 B/op	     192 allocs/op
+BenchmarkServeHitParallel/missrate-on-12         	 6174720	       192.3 ns/op	     608 B/op	       8 allocs/op
+BenchmarkServeHitParallel/missrate-off-12        	 7603026	       157.8 ns/op	     608 B/op	       8 allocs/op
+BenchmarkServeHitExperiments/unmatched-12        	 1336700	       899.1 ns/op	    1032 B/op	      11 allocs/op
+BenchmarkServeHitExperiments/matched-no-cookie-12         	  532390	      2253 ns/op	    3033 B/op	      45 allocs/op
+BenchmarkServeHitExperiments/matched-valid-cookie-12      	  643874	      1828 ns/op	    2297 B/op	      32 allocs/op
+PASS
+goos: darwin
+goarch: arm64
+pkg: github.com/AshwinSathian/weir
+cpu: Apple M4 Pro
+BenchmarkServeHitSmall-12          	 1875246	       638.6 ns/op	     608 B/op	       8 allocs/op
+BenchmarkServeHitVary-12           	 1000000	      1128 ns/op	    1040 B/op	      12 allocs/op
+BenchmarkServeMissCoalesced-12     	   41776	     28430 ns/op	         1.000 origin-calls/op	   22830 B/op	     192 allocs/op
+BenchmarkServeHitParallel/missrate-on-12         	 6305787	       190.6 ns/op	     608 B/op	       8 allocs/op
+BenchmarkServeHitParallel/missrate-off-12        	 7443183	       160.6 ns/op	     608 B/op	       8 allocs/op
+BenchmarkServeHitExperiments/unmatched-12        	 1323242	       904.9 ns/op	    1032 B/op	      11 allocs/op
+BenchmarkServeHitExperiments/matched-no-cookie-12         	  533517	      2278 ns/op	    3033 B/op	      45 allocs/op
+BenchmarkServeHitExperiments/matched-valid-cookie-12      	  649772	      1826 ns/op	    2297 B/op	      32 allocs/op
+PASS
+goos: darwin
+goarch: arm64
+pkg: github.com/AshwinSathian/weir
+cpu: Apple M4 Pro
+BenchmarkServeHitSmall-12          	 1872181	       642.6 ns/op	     608 B/op	       8 allocs/op
+BenchmarkServeHitVary-12           	 1000000	      1130 ns/op	    1040 B/op	      12 allocs/op
+BenchmarkServeMissCoalesced-12     	   41997	     28605 ns/op	         1.000 origin-calls/op	   22871 B/op	     192 allocs/op
+BenchmarkServeHitParallel/missrate-on-12         	 6204261	       191.9 ns/op	     608 B/op	       8 allocs/op
+BenchmarkServeHitParallel/missrate-off-12        	 7462218	       159.7 ns/op	     608 B/op	       8 allocs/op
+BenchmarkServeHitExperiments/unmatched-12        	 1322661	       902.2 ns/op	    1032 B/op	      11 allocs/op
+BenchmarkServeHitExperiments/matched-no-cookie-12         	  541999	      2252 ns/op	    3033 B/op	      45 allocs/op
+BenchmarkServeHitExperiments/matched-valid-cookie-12      	  644214	      1820 ns/op	    2297 B/op	      32 allocs/op
+PASS
+goos: darwin
+goarch: arm64
+pkg: github.com/AshwinSathian/weir
+cpu: Apple M4 Pro
+BenchmarkServeHitSmall-12          	 1897308	       634.8 ns/op	     608 B/op	       8 allocs/op
+BenchmarkServeHitVary-12           	 1000000	      1131 ns/op	    1040 B/op	      12 allocs/op
+BenchmarkServeMissCoalesced-12     	   42609	     28564 ns/op	         1.000 origin-calls/op	   22800 B/op	     192 allocs/op
+BenchmarkServeHitParallel/missrate-on-12         	 6301494	       191.3 ns/op	     608 B/op	       8 allocs/op
+BenchmarkServeHitParallel/missrate-off-12        	 7671242	       160.1 ns/op	     608 B/op	       8 allocs/op
+BenchmarkServeHitExperiments/unmatched-12        	 1318262	       908.2 ns/op	    1032 B/op	      11 allocs/op
+BenchmarkServeHitExperiments/matched-no-cookie-12         	  514996	      2259 ns/op	    3033 B/op	      45 allocs/op
+BenchmarkServeHitExperiments/matched-valid-cookie-12      	  640222	      1835 ns/op	    2297 B/op	      32 allocs/op
+PASS
+goos: darwin
+goarch: arm64
+pkg: github.com/AshwinSathian/weir
+cpu: Apple M4 Pro
+BenchmarkServeHitSmall-12          	 1902553	       635.2 ns/op	     608 B/op	       8 allocs/op
+BenchmarkServeHitVary-12           	 1000000	      1122 ns/op	    1040 B/op	      12 allocs/op
+BenchmarkServeMissCoalesced-12     	   42781	     28363 ns/op	         1.000 origin-calls/op	   22815 B/op	     192 allocs/op
+BenchmarkServeHitParallel/missrate-on-12         	 6269559	       193.2 ns/op	     608 B/op	       8 allocs/op
+BenchmarkServeHitParallel/missrate-off-12        	 7452374	       162.2 ns/op	     608 B/op	       8 allocs/op
+BenchmarkServeHitExperiments/unmatched-12        	 1314672	       912.9 ns/op	    1032 B/op	      11 allocs/op
+BenchmarkServeHitExperiments/matched-no-cookie-12         	  526369	      2237 ns/op	    3033 B/op	      45 allocs/op
+BenchmarkServeHitExperiments/matched-valid-cookie-12      	  638365	      1834 ns/op	    2297 B/op	      32 allocs/op
+PASS
+goos: darwin
+goarch: arm64
+pkg: github.com/AshwinSathian/weir
+cpu: Apple M4 Pro
+BenchmarkServeHitSmall-12          	 1923345	       625.5 ns/op	     608 B/op	       8 allocs/op
+BenchmarkServeHitVary-12           	 1000000	      1133 ns/op	    1040 B/op	      12 allocs/op
+BenchmarkServeMissCoalesced-12     	   40465	     28439 ns/op	         1.000 origin-calls/op	   22822 B/op	     192 allocs/op
+BenchmarkServeHitParallel/missrate-on-12         	 6421638	       192.7 ns/op	     608 B/op	       8 allocs/op
+BenchmarkServeHitParallel/missrate-off-12        	 7409834	       166.7 ns/op	     608 B/op	       8 allocs/op
+BenchmarkServeHitExperiments/unmatched-12        	 1318342	       903.7 ns/op	    1032 B/op	      11 allocs/op
+BenchmarkServeHitExperiments/matched-no-cookie-12         	  533259	      2238 ns/op	    3033 B/op	      45 allocs/op
+BenchmarkServeHitExperiments/matched-valid-cookie-12      	  637314	      1837 ns/op	    2297 B/op	      32 allocs/op
+PASS
+goos: darwin
+goarch: arm64
+pkg: github.com/AshwinSathian/weir
+cpu: Apple M4 Pro
+BenchmarkServeHitSmall-12          	 1937952	       623.2 ns/op	     608 B/op	       8 allocs/op
+BenchmarkServeHitVary-12           	 1000000	      1138 ns/op	    1040 B/op	      12 allocs/op
+BenchmarkServeMissCoalesced-12     	   42278	     28485 ns/op	         1.000 origin-calls/op	   22843 B/op	     192 allocs/op
+BenchmarkServeHitParallel/missrate-on-12         	 6265412	       192.5 ns/op	     608 B/op	       8 allocs/op
+BenchmarkServeHitParallel/missrate-off-12        	 7213923	       168.3 ns/op	     608 B/op	       8 allocs/op
+BenchmarkServeHitExperiments/unmatched-12        	 1322887	       906.8 ns/op	    1032 B/op	      11 allocs/op
+BenchmarkServeHitExperiments/matched-no-cookie-12         	  531398	      2247 ns/op	    3033 B/op	      45 allocs/op
+BenchmarkServeHitExperiments/matched-valid-cookie-12      	  633346	      1841 ns/op	    2297 B/op	      32 allocs/op
+PASS
+goos: darwin
+goarch: arm64
+pkg: github.com/AshwinSathian/weir
+cpu: Apple M4 Pro
+BenchmarkServeHitSmall-12          	 1934997	       624.3 ns/op	     608 B/op	       8 allocs/op
+BenchmarkServeHitVary-12           	 1000000	      1132 ns/op	    1040 B/op	      12 allocs/op
+BenchmarkServeMissCoalesced-12     	   40803	     28593 ns/op	         1.000 origin-calls/op	   22814 B/op	     192 allocs/op
+BenchmarkServeHitParallel/missrate-on-12         	 6226240	       196.2 ns/op	     608 B/op	       8 allocs/op
+BenchmarkServeHitParallel/missrate-off-12        	 7422877	       168.3 ns/op	     608 B/op	       8 allocs/op
+BenchmarkServeHitExperiments/unmatched-12        	 1323129	       906.0 ns/op	    1032 B/op	      11 allocs/op
+BenchmarkServeHitExperiments/matched-no-cookie-12         	  521214	      2242 ns/op	    3033 B/op	      45 allocs/op
+BenchmarkServeHitExperiments/matched-valid-cookie-12      	  624210	      1835 ns/op	    2297 B/op	      32 allocs/op
+PASS
