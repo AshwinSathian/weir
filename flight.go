@@ -167,8 +167,11 @@ func (e *Engine) fetchCoalesced(ctx context.Context, sp *fetchSpec, origin Origi
 			// FR-COA-4: a follower keeps a flight that is still inside its
 			// bound: the wait for a half-open probe, the queue wait and the
 			// origin timeout. Fetching now would turn one slow fetch into
-			// MaxPerPartition of them and shed the rest (T-19).
-			timer.Reset(e.cfg.Timeouts.Origin + 2*e.cfg.Limiter.MaxQueueWait - e.cfg.Coalesce.FollowerMaxWait)
+			// MaxPerPartition of them and shed the rest (T-19). The flight
+			// may be a refresh, a range fill or a warm fetch, which run under
+			// Timeouts.Background: the longer of the two bounds (CON-11).
+			bound := max(e.cfg.Timeouts.Origin, e.cfg.Timeouts.Background)
+			timer.Reset(bound + 2*e.cfg.Limiter.MaxQueueWait - e.cfg.Coalesce.FollowerMaxWait)
 		case <-ctx.Done():
 			if created {
 				e.leaveFlight(f)
@@ -302,7 +305,7 @@ func (e *Engine) runFlight(bg, reqCtx context.Context, f *coalesce.Flight, sp *f
 		if fr.shareable && !e.purgedSince(ctx, &store.Entry{Tags: fr.shareTags, RequestTime: fr.reqTime}) {
 			vk := keys.VariantKey(sp.c.Primary, fr.shareVary, sp.c.Forwarded.Header)
 			fr.share = newSharedStream(fr.resp, storedHeader(fr.resp.Header, e.cfg.Storable.StripSetCookie), fr.shareVary, vk,
-				e.cfg.Storable.MaxObjectBytes, e.resumer(bg, reqCtx, origin, fr.resp.Header))
+				e.cfg.Storable.MaxObjectBytes, e.resumer(origin, fr.resp.Header))
 		}
 	}
 }
@@ -457,32 +460,47 @@ func (e *Engine) leaveFlight(f *coalesce.Flight) {
 // reader's own request (partition, host, breaker partition). Nil unless the
 // origin advertised byte ranges and gave exactly one strong entity-tag,
 // which is what makes "the rest of the same body" checkable; the reader is
-// cut off then. The fetch takes the creator context's values, since the
-// reader's own request context is not kept, and ends at Close (FR-COA-9).
-func (e *Engine) resumer(bg, reqCtx context.Context, origin Origin, h http.Header) resumeFunc {
+// cut off then. The fetch takes the reader's own request context, so it
+// carries that request's values and ends when its client leaves, and runs
+// as engine work (goBackground): it never starts after Close, and Close
+// cancels it and its body (FR-COA-9, FR-LCY-2).
+func (e *Engine) resumer(origin Origin, h http.Header) resumeFunc {
 	etags := h["Etag"]
 	if !acceptsByteRanges(h["Accept-Ranges"]) || len(etags) != 1 || etags[0] == "" || strings.HasPrefix(etags[0], "W/") {
 		return nil
 	}
 	etag := etags[0]
-	return func(c *keys.Classified, off int64) (io.ReadCloser, error) {
-		ctx, cancel := context.WithCancel(context.WithoutCancel(reqCtx))
-		stop := context.AfterFunc(bg, cancel)
-		end := func() { stop(); cancel() }
-		res := e.fetch(ctx, c.AsResume(off, etag), origin, limiter.Foreground, fetchOpts{}, nil, nil)
-		if res.err != nil {
-			end()
-			return nil, res.err
+	return func(reqCtx context.Context, c *keys.Classified, off int64) (io.ReadCloser, error) {
+		type result struct {
+			body io.ReadCloser
+			err  error
 		}
-		// Anything but the rest of this body (a 200 after If-Range failed, a
-		// range starting elsewhere) would be spliced onto bytes already sent.
-		if res.resp.StatusCode != http.StatusPartialContent ||
-			!strings.HasPrefix(res.resp.Header.Get("Content-Range"), "bytes "+strconv.FormatInt(off, 10)+"-") {
-			closeBody(res.resp)
-			end()
-			return nil, errSharedTooSlow
+		ch := make(chan result, 1)
+		if !e.goBackground(func(bg context.Context) {
+			ctx, cancel := context.WithCancel(reqCtx)
+			stop := context.AfterFunc(bg, cancel)
+			end := func() { stop(); cancel() }
+			res := e.fetch(ctx, c.AsResume(off, etag), origin, limiter.Foreground, fetchOpts{}, nil, nil)
+			if res.err != nil {
+				end()
+				ch <- result{err: res.err}
+				return
+			}
+			// Anything but the rest of this body (a 200 after If-Range failed, a
+			// range starting elsewhere) would be spliced onto bytes already sent.
+			if res.resp.StatusCode != http.StatusPartialContent ||
+				!strings.HasPrefix(res.resp.Header.Get("Content-Range"), "bytes "+strconv.FormatInt(off, 10)+"-") {
+				closeBody(res.resp)
+				end()
+				ch <- result{err: errSharedTooSlow}
+				return
+			}
+			ch <- result{body: &cancelOnClose{ReadCloser: res.resp.Body, cancel: end}}
+		}) {
+			return nil, ErrClosed
 		}
-		return &cancelOnClose{ReadCloser: res.resp.Body, cancel: end}, nil
+		r := <-ch // the fetch honors ctx, so a client that leaves ends this wait
+		return r.body, r.err
 	}
 }
 
@@ -534,7 +552,7 @@ func (e *Engine) serveShared(ctx context.Context, sp *fetchSpec, origin Origin, 
 	resp := &Response{StatusCode: s.status, Header: maps.Clone(h), Body: http.NoBody}
 	if c.Head {
 		s.release()
-	} else if r := s.attach(c); r != nil {
+	} else if r := s.attach(ctx, c); r != nil {
 		resp.Body = r
 	} else {
 		return e.reenter(ctx, sp, origin)

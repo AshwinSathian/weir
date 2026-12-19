@@ -733,3 +733,125 @@ func TestBreakerYieldScalesWithOpenFor(t *testing.T) {
 		}
 	})
 }
+
+// FR-CB-2, CON-4: an origin failing on one partition, with nothing else in
+// the window, opens the breaker for that partition only. Another partition
+// is still admitted (as an ordinary fetch, not a probe), and its success
+// closes the breaker.
+func TestBreakerOnePartitionOpensForItself(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := New(partConfig(), func() float64 { return 0.5 }, nil)
+		recordFor(b, 1, Failure, 20)
+		if s := b.State(); s != Open {
+			t.Fatalf("state = %v, want Open", s)
+		}
+		if _, err := b.AllowFor(1); !errors.Is(err, ErrCircuitOpen) {
+			t.Fatalf("failing partition admitted: %v", err)
+		}
+		p, err := b.AllowFor(2)
+		if err != nil || p != (Probe{}) {
+			t.Fatalf("other partition: probe %v, err %v; want an ordinary admission", p, err)
+		}
+		b.RecordFor(p, 2, Success)
+		if s := b.State(); s != Closed {
+			t.Fatalf("state = %v after another partition succeeded, want Closed", s)
+		}
+	})
+}
+
+// FR-CB-2, CON-4: while open for one partition, a second partition failing
+// opens it for all.
+func TestBreakerScopedOpenWidens(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := New(partConfig(), func() float64 { return 0.5 }, nil)
+		recordFor(b, 1, Failure, 20)
+		p, err := b.AllowFor(2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.RecordFor(p, 2, Failure)
+		if _, err := b.AllowFor(3); !errors.Is(err, ErrCircuitOpen) {
+			t.Fatalf("third partition after two failed: %v, want ErrCircuitOpen", err)
+		}
+	})
+}
+
+// FR-CB-4, CON-10: during the ramp, a probe of one partition failing after
+// another partition's probe succeeded does not reopen the breaker; the ramp
+// goes on and closes it.
+func TestBreakerRampIgnoresOnePartition(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cfg := partConfig()
+		cfg.RampTo = 4
+		b := New(cfg, func() float64 { return 0.5 }, nil)
+		recordFor(b, 1, Failure, 10)
+		recordFor(b, 2, Failure, 10) // two partitions: open for all
+		time.Sleep(cfg.OpenFor + time.Millisecond)
+		p, err := b.AllowFor(3)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.RecordFor(p, 3, Success) // allowed 2
+		p1, err := b.AllowFor(1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.RecordFor(p1, 1, Failure)
+		if s := b.State(); s != HalfOpen {
+			t.Fatalf("state = %v after one partition's probe failed in the ramp, want HalfOpen", s)
+		}
+		p, err = b.AllowFor(4)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.RecordFor(p, 4, Success) // allowed 4 = RampTo
+		if s := b.State(); s != Closed {
+			t.Fatalf("state = %v, want Closed", s)
+		}
+	})
+}
+
+// FR-CB-4, CON-5, T-39: AllowPlain never hands out a probe, so a request
+// with a body cannot hold the half-open probe; outside the probe it is
+// admitted as usual.
+func TestBreakerAllowPlainTakesNoProbe(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := tripped(t, testConfig())
+		time.Sleep(testConfig().OpenFor + time.Millisecond)
+		if _, err := b.AllowPlain(0); !errors.Is(err, ErrCircuitOpen) {
+			t.Fatalf("AllowPlain while half-open = %v, want ErrCircuitOpen", err)
+		}
+		p, err := b.Allow()
+		if err != nil {
+			t.Fatalf("probe still free for a plain caller: %v", err)
+		}
+		b.Record(p, Success)
+		if p, err := b.AllowPlain(0); err != nil || p != (Probe{}) {
+			t.Fatalf("AllowPlain when closed = %v, %v", p, err)
+		}
+	})
+}
+
+// FR-STL-1, CON-9: Blocked says whether a fetch for a partition would be
+// refused right now, without moving the breaker; owed refreshes use it to
+// skip the whole attempt while the breaker is open.
+func TestBreakerBlocked(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b := New(partConfig(), func() float64 { return 0.5 }, nil)
+		if b.Blocked(1) {
+			t.Fatal("closed breaker blocks")
+		}
+		recordFor(b, 1, Failure, 20) // open for partition 1 only
+		if !b.Blocked(1) || b.Blocked(2) {
+			t.Fatalf("scoped open: Blocked(1) %v, Blocked(2) %v; want true, false", b.Blocked(1), b.Blocked(2))
+		}
+		time.Sleep(partConfig().OpenFor + time.Millisecond)
+		if b.Blocked(1) {
+			t.Fatal("half-open breaker blocks: a refresh may be a probe of the ramp")
+		}
+		var nb *Breaker
+		if nb.Blocked(1) {
+			t.Fatal("nil breaker blocks")
+		}
+	})
+}

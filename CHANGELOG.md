@@ -99,6 +99,17 @@ Format: one section per release, newest first. Changes land under "Unreleased" i
 - `store/valkey`: with `HardEpochWait`, a hard epoch that no replica acknowledged in time is an error (wrapping `store.ErrUnavailable`), which `Purge` reports; it was reported as success.
 - `store/valkey`: an epoch time more than two hours plus `MaxClockSkew` past the server's clock is cut to that bound, so one node with a fast clock cannot purge everything stored over the next day.
 - Stores: `Entry.Size` charges 640 bytes per record (was 256), 320 more for a non-empty header map, and the body's capacity rather than its length. The engine copies a body read from the origin to its exact size when more than an eighth of its buffer is spare. A 100-byte response held 2.5 times the bytes it was charged; now the memory store's `MaxBytes` tracks its heap within about 25%. The same `MaxBytes` holds fewer small entries than before.
+### Changed behavior (breaker, limiter, shared streams)
+
+- Breaker: when nothing in the window succeeded and fewer than `MinPartitions` paths failed, the breaker opens for those paths only. Other paths are still fetched, and the first success closes it. Before, one path answering 503 with nobody else asking opened the breaker for the whole site. Way back: `MinPartitions: 1`.
+- Breaker: during the half-open ramp, a probe failing after another path's probe succeeded reopens the breaker only once `MinPartitions` paths' probes have failed in that period.
+- Limiter: waiters queue in one FIFO per path, and a freed slot goes round the paths in turn. The last quarter of `Limiter.MaxQueue` is kept for paths with fewer than `MaxPerPartition` waiters. At the defaults four cache-busting floods held every slot and every queue place, and a request for any other path was shed at once; it now waits its turn and is served when the first flooded fetch ends. A release costs about 2.5 µs with 6,144 parked waiters, where it walked them all (20 µs).
+- Breaker: a request with a body is never a half-open probe; while half-open it gets `ErrCircuitOpen`. Four clients stalling their uploads held the single probe and kept a recovered origin behind an open breaker.
+- Stale-while-revalidate: while the breaker is open for the entry's path, a stale hit starts no background refresh (dropped as `circuit-open`). Before, each stale hit started a goroutine and a limiter wait only for the breaker to refuse it.
+- Coalescing: a follower of a background refresh waits for that refresh's own bound (`Timeouts.Background`), not `Timeouts.Origin`, before fetching for itself.
+- Shared streams: a reader moved off a shared stream resumes under its own request's context (values, and cancellation when its client leaves), never after `Close`, and only once.
+- Shared streams: the buffer grows with the distance between the readers instead of taking `Storable.MaxObjectBytes` on the first read, so a lone reader of an over-size object holds 64 KiB. Readers stalled at many offsets are moved off together after one second, not one second per offset. A read no longer scans and wakes every other reader: in the benchmark, 512 readers of one 4 MiB body finished in 0.14 s, down from 1.35 s.
+- A panic in background work (an owed refresh, a warm worker) is recovered and logged, and its limiter slot is released. Before, a panicking `Observer` in that work crashed the process.
 
 ## v1.2.0 (2026-10-22)
 

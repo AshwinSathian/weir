@@ -118,7 +118,7 @@ The repository uses a `go.work` file at the root for local development across mo
 | Validator and key builder | `internal/keys` | request validation, normalizers, forwarded-request rewrite, key encoding | no |
 | Freshness | `internal/httpcc` | directive parsing, lifetime, age, jitter math, stale permissions | no |
 | Flight table | `internal/coalesce` | in-flight fetches keyed by coalescing key | yes, in-process only |
-| Limiter | `internal/limiter` | origin slots, FIFO wait queue, partition counts | yes |
+| Limiter | `internal/limiter` | origin slots, per-partition wait queues served round-robin, partition counts | yes |
 | Breaker | `internal/breaker` | rolling outcome buckets, state | yes |
 | Miss-rate tracker | `internal/missrate` | Space-Saving counters for current window | yes |
 | Store | `store`, `store/memory` | entries, vary specs, markers, epochs | yes |

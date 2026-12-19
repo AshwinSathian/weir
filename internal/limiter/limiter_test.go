@@ -3,7 +3,6 @@ package limiter
 import (
 	"context"
 	"errors"
-	"maps"
 	"math/rand/v2"
 	"runtime"
 	"slices"
@@ -58,7 +57,7 @@ func pending(ch <-chan result) bool {
 func (l *Limiter) state() (inflight, queued, parts int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.inflight, len(l.queue), len(l.byPart)
+	return l.inflight, l.queue.n, len(l.byPart)
 }
 
 // FR-LIM-3, ADR-8, T6.3: a queue head blocked by its partition cap is
@@ -148,8 +147,8 @@ func TestLimiterPartitionQueueCap(t *testing.T) {
 			t.Fatalf("requeued waiter: %v", ra.err)
 		}
 		ra.p.Release()
-		if in, q, parts := l.state(); in != 0 || q != 0 || parts != 0 || len(l.queuedBy) != 0 {
-			t.Fatalf("state: inflight=%d queued=%d parts=%d queuedBy=%d", in, q, parts, len(l.queuedBy))
+		if in, q, parts := l.state(); in != 0 || q != 0 || parts != 0 || len(l.queue.parts) != 0 {
+			t.Fatalf("state: inflight=%d queued=%d parts=%d queued partitions=%d", in, q, parts, len(l.queue.parts))
 		}
 	})
 }
@@ -430,14 +429,28 @@ func TestLimiterInvariants(t *testing.T) {
 					t.Fatalf("seed %d: host sum %d, inflight %d", seed, hostSum, l.inflight)
 				}
 				queued := map[uint64]int{}
-				for _, w := range l.queue {
-					if ok, _ := l.canRun(w.class, w.over, w.part, w.host); ok {
-						t.Fatalf("seed %d: runnable waiter left in the queue", seed)
+				live, onRing := 0, 0
+				for _, p := range l.queue.ring {
+					if p == nil {
+						continue
 					}
-					queued[w.part]++
+					onRing++
+					for _, w := range p.ws {
+						if w.gone {
+							continue
+						}
+						if ok, _ := l.canRun(w.class, w.over, w.part, w.host); ok {
+							t.Fatalf("seed %d: runnable waiter left in the queue", seed)
+						}
+						queued[w.part]++
+						live++
+					}
+					if p.live != queued[p.part] || p.live == 0 || len(p.ws) > 2*p.live+1 {
+						t.Fatalf("seed %d: partition %d live %d, holds %d of %d entries", seed, p.part, p.live, queued[p.part], len(p.ws))
+					}
 				}
-				if !maps.Equal(queued, l.queuedBy) {
-					t.Fatalf("seed %d: queuedBy %v, queue holds %v", seed, l.queuedBy, queued)
+				if live != l.queue.n || onRing != len(l.queue.parts) || len(l.queue.ring) > 2*onRing+1 {
+					t.Fatalf("seed %d: %d live, n %d, %d on ring of %d, %d partitions", seed, live, l.queue.n, onRing, len(l.queue.ring), len(l.queue.parts))
 				}
 				for part, n := range queued {
 					if n > l.queueCap() {
@@ -833,8 +846,7 @@ func BenchmarkLimiterReleaseFullQueue(b *testing.B) {
 	}
 	next := uint64(slots)
 	enqueue := func() {
-		l.queue = append(l.queue, &waiter{part: next, class: Foreground, ready: make(chan struct{})})
-		l.queuedBy[next]++
+		l.queue.push(&waiter{part: next, class: Foreground, ready: make(chan struct{})})
 		next++
 	}
 	for range queued {
@@ -842,7 +854,7 @@ func BenchmarkLimiterReleaseFullQueue(b *testing.B) {
 	}
 	b.ReportAllocs()
 	for b.Loop() {
-		head := l.queue[0]
+		head := l.queue.ring[l.queue.next%len(l.queue.ring)].ws[0]
 		held[0].Release() // grants head
 		if !head.granted {
 			b.Fatal("the first waiter was not granted the freed slot")
@@ -887,8 +899,8 @@ func TestRefreshQueuesBehindForeground(t *testing.T) {
 		}
 		time.Sleep(10 * wait) // a refresh has no queue timeout of its own; nothing is left to time out
 		r.p.Release()
-		if in, q, parts := l.state(); in != 0 || q != 0 || parts != 0 || len(l.later) != 0 || len(l.laterBy) != 0 {
-			t.Fatalf("state: inflight=%d queued=%d parts=%d later=%d", in, q, parts, len(l.later))
+		if in, q, parts := l.state(); in != 0 || q != 0 || parts != 0 || l.later.n != 0 || len(l.later.parts) != 0 {
+			t.Fatalf("state: inflight=%d queued=%d parts=%d later=%d", in, q, parts, l.later.n)
 		}
 	})
 }
@@ -916,15 +928,15 @@ func TestRefreshBacklogBounded(t *testing.T) {
 				shed++
 			}
 		}
-		if shed != 3 || len(l.later) != 2 {
-			t.Fatalf("%d shed, %d in the backlog; want 3 and 2", shed, len(l.later))
+		if shed != 3 || l.later.n != 2 {
+			t.Fatalf("%d shed, %d in the backlog; want 3 and 2", shed, l.later.n)
 		}
 		for part := uint64(10); part < 20; part++ {
 			chs = append(chs, acquireAsync(ctx, l, Refresh, part))
 		}
 		synctest.Wait()
-		if len(l.later) != 8 {
-			t.Fatalf("backlog holds %d, want its bound of 8", len(l.later))
+		if l.later.n != 8 {
+			t.Fatalf("backlog holds %d, want its bound of 8", l.later.n)
 		}
 		// The foreground queue is untouched: all 8 places are free.
 		var fg []<-chan result
@@ -939,8 +951,8 @@ func TestRefreshBacklogBounded(t *testing.T) {
 		}
 		cancel()
 		synctest.Wait()
-		if len(l.later) != 0 || len(l.laterBy) != 0 {
-			t.Fatalf("backlog holds %d after its contexts ended", len(l.later))
+		if l.later.n != 0 || len(l.later.parts) != 0 {
+			t.Fatalf("backlog holds %d after its contexts ended", l.later.n)
 		}
 		hold.Release()
 		for range fg { // one slot: each release grants the next, in queue order

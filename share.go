@@ -1,6 +1,7 @@
 package weir
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -17,23 +18,28 @@ import (
 // time cannot hold the others longer than one that stops.
 const shareLagGrace = time.Second
 
+// shareRingMin is the smallest ring a shared stream allocates: two reads'
+// worth of the 32 KiB fill buffer.
+const shareRingMin = 64 << 10
+
 // errSharedTooSlow ends the read of a client that was moved off a shared
 // stream and could not resume on a fetch of its own (FR-COA-10). Its
 // connection is cut, as with a stream idle timeout (FR-TMO-2).
 var errSharedTooSlow = errors.New("weir: client too slow for a shared stream")
 
 // resumeFunc fetches the rest of the body from off, on a request of its own,
-// for the reader whose request is c, moved off the stream. Nil when the
-// response cannot be resumed.
-type resumeFunc func(c *keys.Classified, off int64) (io.ReadCloser, error)
+// for the reader whose request is c and whose request context is ctx, moved
+// off the stream. Nil when the response cannot be resumed.
+type resumeFunc func(ctx context.Context, c *keys.Classified, off int64) (io.ReadCloser, error)
 
 // sharedStream gives one over-size origin body to every request that waited
 // on its flight (FR-COA-10, T-18). Readers pull: the reader that needs bytes
 // past what was read reads the origin, at most window bytes ahead of the
-// slowest reader, into a ring of exactly window bytes. When the faster
-// readers have waited shareLagGrace in total on a full window, the slowest
-// readers are moved off: each resumes the body from its offset on a range
-// request of its own when the response allows it, or is cut off. The origin
+// slowest reader, into a ring that grows with the bytes held, up to window.
+// When the faster readers have waited shareLagGrace in total on a full
+// window, every reader in the older half of the window is moved off: each
+// resumes the body from its offset on a range request of its own when the
+// response allows it, or is cut off. The origin
 // body is closed when the last reader closes, or at once when no counted
 // request takes it.
 type sharedStream struct {
@@ -51,7 +57,7 @@ type sharedStream struct {
 
 	mu      sync.Mutex
 	cond    sync.Cond
-	ring    []byte // window bytes, allocated on the first read
+	ring    []byte // the bytes from base to end, at offset % len(ring); grows to at most window
 	base    int64  // the oldest offset the ring still holds
 	end     int64  // bytes read from src
 	err     error  // how src ended: io.EOF, or the read error
@@ -59,8 +65,10 @@ type sharedStream struct {
 	// readers attached and not closed; bounded by the flight's waiter count,
 	// itself bounded by the limiter queue (04 §8.3).
 	readers   map[*sharedReader]struct{}
-	pending   int  // counted requests that have neither attached nor released
-	closed    bool // src was closed
+	lo        int64 // the lowest offset of an attached reader, kept as readers move (PERF-3)
+	atLo      int   // readers at lo; lo is found again by a scan only when it drops to 0
+	pending   int   // counted requests that have neither attached nor released
+	closed    bool  // src was closed
 	waitSince time.Time
 	waited    time.Duration // time readers waited on a full window since the last move-off
 	wake      *time.Timer   // wakes waiting readers when the budget runs out; only broadcasts
@@ -100,15 +108,20 @@ func (s *sharedStream) closeIfUnused() {
 // those bytes are gone because readers went ahead while this one was slow to
 // attach; the caller then fetches for itself.
 // c is the request the reader serves: a resume is charged to its partition
-// and host, not to the creator's.
-func (s *sharedStream) attach(c *keys.Classified) *sharedReader {
+// and host, not to the creator's. ctx is that request's context: the reader
+// is its response body and lives no longer than it.
+func (s *sharedStream) attach(ctx context.Context, c *keys.Classified) *sharedReader {
 	s.mu.Lock()
 	s.pending--
 	if s.base > 0 || s.closed {
 		s.unlockAndMaybeClose()
 		return nil
 	}
-	r := &sharedReader{s: s, c: c}
+	r := &sharedReader{s: s, ctx: ctx, c: c}
+	if len(s.readers) == 0 || s.lo > 0 {
+		s.lo, s.atLo = 0, 0
+	}
+	s.atLo++
 	s.readers[r] = struct{}{}
 	s.mu.Unlock()
 	return r
@@ -136,16 +149,41 @@ func (s *sharedStream) unlockAndMaybeClose() {
 // low is the offset of the slowest reader. While a counted request has not
 // attached, nothing is dropped: it reads from the first byte.
 func (s *sharedStream) low() int64 {
-	if s.pending > 0 {
+	switch {
+	case s.pending > 0:
 		return 0
+	case len(s.readers) == 0:
+		return s.end
 	}
-	low := s.end
-	// ponytail: O(readers) per call, readers bounded by the flight's waiters;
-	// a heap if a profile ever shows a large herd on one over-size object.
+	return s.lo
+}
+
+// leaveLo records that a reader left offset off, by reading or by leaving
+// the stream. Called with mu held, after the reader's offset or membership
+// changed.
+func (s *sharedStream) leaveLo(off int64) {
+	if off != s.lo || s.atLo == 0 {
+		return
+	}
+	if s.atLo--; s.atLo == 0 {
+		s.findLo()
+	}
+}
+
+// findLo scans the readers for the lowest offset.
+// ponytail: called each time the last reader at the minimum moves, so
+// readers moving in step cost O(1) each on average; a heap if readers ever
+// spread out one per offset and all read at once.
+func (s *sharedStream) findLo() {
+	s.lo, s.atLo = s.end, 0
 	for r := range s.readers {
-		low = min(low, r.off)
+		switch {
+		case r.off < s.lo:
+			s.lo, s.atLo = r.off, 1
+		case r.off == s.lo:
+			s.atLo++
+		}
 	}
-	return low
 }
 
 // advance drops what every reader has read, and ends a wait on a full
@@ -158,17 +196,20 @@ func (s *sharedStream) advance() {
 	}
 }
 
-// moveOffSlowest takes the readers at the low offset off the stream: they
-// are what holds the window full. The budget starts again.
+// moveOffSlowest takes every reader in the older half of the window off the
+// stream: together they held it full for the whole budget. Taking only the
+// readers at the lowest offset cost the others a full budget per distinct
+// offset (CON-8). The budget starts again.
 func (s *sharedStream) moveOffSlowest() {
-	low := s.low()
+	cut := s.end - s.window/2
 	s.pending = 0 // a request that has not attached by now never will in time
 	for r := range s.readers {
-		if r.off == low {
+		if r.off < cut {
 			r.movedOff = true
 			delete(s.readers, r)
 		}
 	}
+	s.findLo()
 	s.waited, s.waitSince = 0, time.Time{}
 	s.advance()
 }
@@ -176,12 +217,17 @@ func (s *sharedStream) moveOffSlowest() {
 // sharedReader is one request's view of a sharedStream. After it is moved
 // off, own carries the rest of the body when it could resume.
 type sharedReader struct {
-	s        *sharedStream
+	s *sharedStream
+	// ctx is the reader's own request context, kept for a resume: the reader
+	// is that request's response body, so it never outlives the request
+	// (FR-COA-9).
+	ctx      context.Context
 	c        *keys.Classified
 	off      int64
 	movedOff bool
 	done     bool
 	own      io.ReadCloser
+	failed   bool // a resume failed; the reader stays cut off, with no second fetch
 }
 
 func (r *sharedReader) Read(p []byte) (int, error) {
@@ -206,9 +252,13 @@ func (r *sharedReader) Read(p []byte) (int, error) {
 			return r.resumeOwn(p)
 		case r.off < s.end:
 			n := s.copyOut(p, r.off)
+			before := s.low()
 			r.off += int64(n)
-			s.advance()
-			s.cond.Broadcast()
+			s.leaveLo(r.off - int64(n))
+			if s.low() != before { // only a new minimum frees room for a waiter (PERF-3)
+				s.advance()
+				s.cond.Broadcast()
+			}
 			s.mu.Unlock()
 			return n, nil
 		case s.err != nil:
@@ -248,11 +298,12 @@ func (r *sharedReader) Read(p []byte) (int, error) {
 // the body is closed here instead of being kept.
 func (r *sharedReader) resumeOwn(p []byte) (int, error) {
 	s := r.s
-	if s.resume == nil {
+	if s.resume == nil || r.failed {
 		return 0, errSharedTooSlow
 	}
-	own, err := s.resume(r.c, r.off)
+	own, err := s.resume(r.ctx, r.c, r.off)
 	if err != nil {
+		r.failed = true // only the reading goroutine touches failed
 		return 0, errSharedTooSlow
 	}
 	s.mu.Lock()
@@ -269,7 +320,7 @@ func (r *sharedReader) resumeOwn(p []byte) (int, error) {
 // copyOut copies bytes from offset off into p and returns how many.
 func (s *sharedStream) copyOut(p []byte, off int64) int {
 	n := int(min(int64(len(p)), s.end-off))
-	i := int(off % s.window)
+	i := int(off % int64(len(s.ring)))
 	first := min(n, len(s.ring)-i)
 	copy(p, s.ring[i:i+first])
 	copy(p[first:n], s.ring[:n-first])
@@ -280,8 +331,7 @@ func (s *sharedStream) copyOut(p []byte, off int64) int {
 // the read itself runs unlocked, and no other reader starts one meanwhile.
 func (s *sharedStream) fill() {
 	s.reading = true
-	if s.ring == nil {
-		s.ring = make([]byte, s.window)
+	if s.tmp == nil {
 		s.tmp = make([]byte, min(32<<10, s.window))
 	}
 	room := s.window - (s.end - s.low())
@@ -290,8 +340,11 @@ func (s *sharedStream) fill() {
 	n, err := s.src.Read(buf)
 	s.mu.Lock()
 	s.reading = false
-	if s.ring != nil { // nil: closed while the read ran
-		i := int(s.end % s.window)
+	if !s.closed {
+		if need := s.end + int64(n) - s.base; need > int64(len(s.ring)) {
+			s.grow(need)
+		}
+		i := int(s.end % int64(len(s.ring)))
 		first := min(n, len(s.ring)-i)
 		copy(s.ring[i:], buf[:first])
 		copy(s.ring, buf[first:n])
@@ -303,6 +356,23 @@ func (s *sharedStream) fill() {
 	s.cond.Broadcast()
 }
 
+// grow replaces the ring with one of at least need bytes, at most window,
+// doubling so a stream copies each byte O(1) times on average. A ring sized
+// to the window on the first read cost every lone reader of an over-size
+// object MaxObjectBytes (CON-2); it now holds about what readers are apart.
+func (s *sharedStream) grow(need int64) {
+	n := min(s.window, max(need, 2*int64(len(s.ring)), shareRingMin))
+	ring := make([]byte, n)
+	held := int(s.end - s.base)
+	if held > 0 {
+		i := int(s.base % n)
+		first := min(held, int(n)-i)
+		s.copyOut(ring[i:i+first], s.base)
+		s.copyOut(ring[:held-first], s.base+int64(first))
+	}
+	s.ring = ring
+}
+
 // Close leaves the stream; the last reader to leave closes the origin body.
 func (r *sharedReader) Close() error {
 	s := r.s
@@ -312,7 +382,10 @@ func (r *sharedReader) Close() error {
 		return nil
 	}
 	r.done = true
-	delete(s.readers, r)
+	if _, ok := s.readers[r]; ok {
+		delete(s.readers, r)
+		s.leaveLo(r.off)
+	}
 	own := r.own
 	s.unlockAndMaybeClose()
 	if own != nil {

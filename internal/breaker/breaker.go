@@ -66,8 +66,12 @@ type Config struct {
 	RampTo         int
 	CountStatus500 bool
 	// MinPartitions is how many distinct partitions must have failed in the
-	// window before it may trip, unless nothing in the window succeeded
-	// (FR-CB-2). 1 or less turns the rule off.
+	// window before it may trip (FR-CB-2). When nothing in the window
+	// succeeded it trips anyway, but for the failing partitions only if
+	// fewer than MinPartitions failed: other partitions are still admitted,
+	// and the first of them to succeed closes it. During a half-open ramp,
+	// a probe failing reopens it only once MinPartitions partitions' probes
+	// failed in that period. 1 or less turns the rule off.
 	MinPartitions int
 }
 
@@ -121,8 +125,18 @@ type Breaker struct {
 	ended     chan struct{} // closed when a probe ends or the period does; nil until a caller waits
 	// yield holds the partitions whose probes failed since the breaker last
 	// closed, newest last, at most bucketParts (FR-CB-4).
-	yield    [bucketParts]uint64
-	nyield   int
+	yield  [bucketParts]uint64
+	nyield int
+	// scope holds the partitions the breaker is open for when it opened
+	// with fewer than MinPartitions failing (FR-CB-2); scoped is false when
+	// it is open for every partition.
+	scope  [bucketParts]uint64
+	nscope int
+	scoped bool
+	// pfail holds the partitions whose probes failed in this half-open
+	// period, for the ramp's MinPartitions rule (FR-CB-4).
+	pfail    [bucketParts]uint64
+	npfail   int
 	cfg      Config
 	rnd      func() float64
 	onChange func(from, to State)
@@ -169,6 +183,19 @@ func (b *Breaker) Peek() State {
 	return b.state
 }
 
+// Blocked reports whether a fetch for partition part would be refused now
+// because the breaker is open for it, without moving the breaker or calling
+// onChange. A half-open breaker blocks nothing here: the fetch may be a
+// probe. Owed refreshes use it to skip the attempt (FR-STL-1, CON-9).
+func (b *Breaker) Blocked(part uint64) bool {
+	if b == nil {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.state == Open && time.Now().Before(b.openUntil) && (!b.scoped || has(b.scope[:b.nscope], part))
+}
+
 // Allow is AllowFor without a partition.
 func (b *Breaker) Allow() (Probe, error) { return b.AllowFor(0) }
 
@@ -178,7 +205,16 @@ func (b *Breaker) Allow() (Probe, error) { return b.AllowFor(0) }
 // is not admitted as a probe during the first probeYield of the period: one
 // failing route must not take every probe (FR-CB-4).
 func (b *Breaker) AllowFor(part uint64) (Probe, error) {
-	p, _, err := b.allow(part, false)
+	p, _, err := b.allow(part, false, false)
+	return p, err
+}
+
+// AllowPlain is AllowFor for a fetch that must never be a half-open probe:
+// one whose outcome depends on more than the origin, such as a request
+// with a body the client may stall (FR-CB-4, T-39). Wherever AllowFor would
+// hand out a probe it returns ErrCircuitOpen.
+func (b *Breaker) AllowPlain(part uint64) (Probe, error) {
+	p, _, err := b.allow(part, false, true)
 	return p, err
 }
 
@@ -188,10 +224,10 @@ func (b *Breaker) AllowFor(part uint64) (Probe, error) {
 // period does; the caller then calls again. The channel is nil for every
 // other refusal: an open breaker and a yielding partition fail at once.
 func (b *Breaker) AllowOrWait(part uint64) (Probe, <-chan struct{}, error) {
-	return b.allow(part, true)
+	return b.allow(part, true, false)
 }
 
-func (b *Breaker) allow(part uint64, wait bool) (Probe, <-chan struct{}, error) {
+func (b *Breaker) allow(part uint64, wait, plain bool) (Probe, <-chan struct{}, error) {
 	if b == nil {
 		return Probe{}, nil, nil
 	}
@@ -204,6 +240,9 @@ func (b *Breaker) allow(part uint64, wait bool) (Probe, <-chan struct{}, error) 
 	var err error
 	switch {
 	case b.state == Closed:
+	case b.scoped && !has(b.scope[:b.nscope], part): // open for other partitions only
+	case plain:
+		err = ErrCircuitOpen
 	case b.state == HalfOpen && b.yields(part) && now.Sub(b.halfSince) < min(probeYield, b.cfg.OpenFor/2):
 		err = ErrCircuitOpen
 	case b.state == HalfOpen && b.probes < b.allowed:
@@ -252,12 +291,30 @@ func (b *Breaker) yields(part uint64) bool {
 	if b.cfg.MinPartitions <= 1 {
 		return false
 	}
-	for _, y := range b.yield[:b.nyield] {
+	return has(b.yield[:b.nyield], part)
+}
+
+func has(set []uint64, part uint64) bool {
+	for _, y := range set {
 		if y == part {
 			return true
 		}
 	}
 	return false
+}
+
+// add puts part in the set held by arr and *n, and returns the number of
+// distinct members, or len(arr)+1 once arr is full (P5).
+func add(arr []uint64, n *int, part uint64) int {
+	if has(arr[:*n], part) {
+		return *n
+	}
+	if *n == len(arr) {
+		return *n + 1
+	}
+	arr[*n] = part
+	*n++
+	return *n
 }
 
 // Record is RecordFor without a partition.
@@ -279,7 +336,12 @@ func (b *Breaker) RecordFor(p Probe, part uint64, o Outcome) {
 	switch {
 	case b.state == HalfOpen && p.gen == b.gen && p.gen != 0:
 		b.wake()
-		if fail {
+		if fail && b.good && b.cfg.MinPartitions > 1 && add(b.pfail[:], &b.npfail, part) < b.cfg.MinPartitions {
+			// FR-CB-4: another partition's probe succeeded in this period,
+			// so one partition failing is that partition's problem.
+			b.probes--
+			add(b.yield[:], &b.nyield, part)
+		} else if fail {
 			d := b.openFor * 2
 			if d <= 0 || d > b.cfg.MaxOpenFor { // <= 0: the doubling overflowed
 				d = b.cfg.MaxOpenFor
@@ -302,6 +364,13 @@ func (b *Breaker) RecordFor(p Probe, part uint64, o Outcome) {
 		}
 	case b.state == Closed:
 		b.count(now, part, fail)
+	case b.scoped && p.gen == 0 && !has(b.scope[:b.nscope], part):
+		// An outcome from outside the partitions the breaker is open for.
+		if !fail {
+			b.shut()
+		} else if add(b.scope[:], &b.nscope, part) >= b.cfg.MinPartitions {
+			b.scoped = false
+		}
 	}
 	to := b.state
 	b.mu.Unlock()
@@ -340,7 +409,7 @@ func (b *Breaker) expire(now time.Time) {
 		return
 	}
 	b.state = HalfOpen
-	b.probes, b.allowed, b.good = 0, b.cfg.HalfOpenProbes, false
+	b.probes, b.allowed, b.good, b.npfail = 0, b.cfg.HalfOpenProbes, false, 0
 	b.gen++
 	b.halfSince = now
 	b.openUntil = now.Add(max(b.cfg.HalfOpenFor, b.cfg.MaxOpenFor))
@@ -364,6 +433,7 @@ func (b *Breaker) shut() {
 	b.buckets = [10]bucket{}
 	b.nyield = 0
 	b.good = false
+	b.scoped, b.nscope = false, 0
 }
 
 // open starts an open period of d with ±20% jitter (FR-CB-3).
@@ -404,19 +474,29 @@ func (b *Breaker) count(now time.Time, part uint64, fail bool) {
 		}
 	}
 	total := ok + failed
-	if int(total) >= b.cfg.MinRequests && float64(failed) >= b.cfg.FailureRatio*float64(total) &&
-		(ok == 0 || b.failingParts(n) >= b.cfg.MinPartitions) {
+	if int(total) < b.cfg.MinRequests || float64(failed) < b.cfg.FailureRatio*float64(total) {
+		return
+	}
+	k := b.failingParts(n, b.scope[:])
+	switch {
+	case k >= b.cfg.MinPartitions:
 		b.open(now, b.cfg.OpenFor)
+	case ok == 0:
+		// Nothing succeeded: an origin with one URL is still covered, but
+		// only the partitions that failed are refused (CON-4).
+		b.open(now, b.cfg.OpenFor)
+		b.scoped, b.nscope = true, k
 	}
 }
 
 // failingParts counts the distinct partitions that failed in the window that
 // ends at offset n, stopping at MinPartitions. A bucket that overflowed its
-// set answers MinPartitions. Caller holds b.mu.
+// set answers MinPartitions. When the count is under MinPartitions and fits
+// dst, the partitions are copied there. Caller holds b.mu.
 //
 // ponytail: compares up to 10 buckets of 8 hashes pairwise, at most 80
 // entries, and only on a failure that already met the ratio.
-func (b *Breaker) failingParts(n int64) int {
+func (b *Breaker) failingParts(n int64, dst []uint64) int {
 	want := b.cfg.MinPartitions
 	if want <= 1 {
 		return want
@@ -444,6 +524,10 @@ func (b *Breaker) failingParts(n int64) int {
 			}
 		}
 	}
+	if k > len(dst) {
+		return want // too many to scope: open for all
+	}
+	copy(dst, seen[:k])
 	return k
 }
 

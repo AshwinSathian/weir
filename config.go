@@ -226,9 +226,14 @@ type BreakerConfig struct {
 	CountStatus500 bool
 	Disable        bool
 	// MinPartitions is how many distinct partitions (origin plus path) must
-	// have failed in the window before the breaker may open, unless no fetch
-	// in the window succeeded. One failing path with many query strings then
-	// cannot open it for every other path (FR-CB-2). 0: 2; 1 turns the rule
+	// have failed in the window before the breaker may open for every
+	// path. When no fetch in the window succeeded it opens anyway, but with
+	// fewer failing partitions than this only for those: other paths are
+	// still sent, and the first that succeeds closes it. One failing path
+	// with many query strings then cannot open it for every other path
+	// (FR-CB-2). During a half-open ramp a failing probe reopens the breaker
+	// only once this many partitions' probes failed in that period
+	// (FR-CB-4). Requests with a body are never probes. 0: 2; 1 turns the rule
 	// off, which is the behavior before v1.1. Set 1 for an origin whose
 	// traffic is one path (a single API endpoint): there a total failure is
 	// one failing path, and any success elsewhere, a 404 included, would

@@ -86,11 +86,13 @@ type fetchOpts struct {
 // fetch releases it like its own.
 func (e *Engine) fetch(ctx context.Context, c *keys.Classified, origin Origin, class limiter.Class, fo fetchOpts, prior *store.Entry, held *limiter.Permit) fetchResult {
 	buffered := fo.buffered
+	if held != nil {
+		// CON-15: a panic before the slot is in use (an Observer called by
+		// a breaker transition) must not leak it. Release is idempotent.
+		defer held.Release()
+	}
 	probe, err := e.breakerAdmit(ctx, c, class, fo.patient && held == nil)
 	if err != nil {
-		if held != nil {
-			held.Release()
-		}
 		if !errors.Is(err, breaker.ErrCircuitOpen) {
 			return fetchResult{err: err} // the caller left while waiting
 		}
@@ -339,6 +341,11 @@ func fetchReason(class limiter.Class, pass bool) string {
 // cap a flood of distinct keys during a slow probe would park a flight each.
 // One past the cap is refused at once, as every request was before v1.1.
 func (e *Engine) breakerAdmit(ctx context.Context, c *keys.Classified, class limiter.Class, patient bool) (breaker.Probe, error) {
+	if c.HasBody {
+		// FR-CB-4, T-39: a client can stall its body, so the fetch is never
+		// a verdict on the origin and must not hold a half-open probe.
+		return e.cb.AllowPlain(c.PartitionH)
+	}
 	if class != limiter.Foreground || !patient {
 		probe, err := e.cb.AllowFor(c.PartitionH)
 		// Only a client's fetch may be the first probe of a half-open
