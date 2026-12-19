@@ -47,7 +47,7 @@ func (s *Store) loadSnapshot() {
 	if err != nil {
 		return
 	}
-	defer f.Close() //nolint:errcheck // read-only
+	defer f.Close()
 	size, ok := snapFileSize(f)
 	if !ok {
 		return

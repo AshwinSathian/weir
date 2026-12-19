@@ -76,7 +76,7 @@ func (l *localTier) answerKey(tags, shared []store.Tag, since time.Time) uint64 
 		_, _ = h.Write(t[:])
 	}
 	var b [8]byte
-	binary.LittleEndian.PutUint64(b[:], uint64(since.UnixNano())) //nolint:gosec // bits, not a quantity
+	binary.LittleEndian.PutUint64(b[:], uint64(since.UnixNano()))
 	_, _ = h.Write(b[:])
 	return h.Sum64()
 }

@@ -57,7 +57,7 @@ func TestSteadyHits(t *testing.T) {
 	var cal counters
 	stop := make(chan struct{})
 	time.AfterFunc(2*time.Second, func() { close(stop) })
-	closedLoop(64, stop, func(r *rand.Rand, h *hist) { serveOnce(e, org, pathN("hot", r.IntN(keys)), "", nil, &cal) })
+	closedLoop(64, stop, func(r *rand.Rand, _ *hist) { serveOnce(e, org, pathN("hot", r.IntN(keys)), "", nil, &cal) })
 	rate := int(cal.total.Load()/2) / 2
 
 	s := startSampler(e, org)

@@ -69,7 +69,7 @@ func TestSnapshotKeepLeavesOutInvalidatedEntries(t *testing.T) {
 				t.Fatal(err)
 			}
 			for i, e := range []*store.Entry{taggedEntry("clean", 1), taggedEntry("purged", 2)} {
-				if err := s.Set(ctx, numKey(uint64(i+1)), e); err != nil { //nolint:gosec // 1 or 2
+				if err := s.Set(ctx, numKey(uint64(i+1)), e); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -129,7 +129,7 @@ func TestSnapshotKeepFallsBack(t *testing.T) {
 	t.Run("the clock went backwards", func(t *testing.T) {
 		path := filepath.Join(t.TempDir(), "weir.snap")
 		f := newSnapFile()
-		binary.BigEndian.PutUint64(f.b[len(snapMagic)+1:], uint64(time.Now().Add(time.Hour).UnixNano())) //nolint:gosec // bit pattern
+		binary.BigEndian.PutUint64(f.b[len(snapMagic)+1:], uint64(time.Now().Add(time.Hour).UnixNano()))
 		e := liveEntry("future")
 		f.entry(t, numKey(1), e)
 		f.keep()

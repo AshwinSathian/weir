@@ -24,6 +24,7 @@ jobs:
           go-version: "1.27" # latest patch: earlier patches carry stdlib vulnerabilities (govulncheck)
           check-latest: true # the runner cache can hold an older patch with known vulnerabilities
           cache: true
+          cache-dependency-path: go.mod # the root module has no go.sum
       - id: list
         name: list fuzz targets
         run: |
@@ -53,6 +54,15 @@ jobs:
           go-version: "1.27" # latest patch: earlier patches carry stdlib vulnerabilities (govulncheck)
           check-latest: true # the runner cache can hold an older patch with known vulnerabilities
           cache: true
+          cache-dependency-path: go.mod # the root module has no go.sum
+      # The corpus the fuzzer grows lives in the build cache. A cache entry
+      # per run, restored from the newest one, keeps it from night to night.
+      - name: restore the fuzz corpus
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/go-build/fuzz/${{ matrix.pkg }}/${{ matrix.target }}
+          key: fuzz-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: fuzz-${{ matrix.target }}-
       - name: fuzz ${{ matrix.target }}
         env:
           FUZZTIME: ${{ inputs.fuzztime || '5m' }}
@@ -79,6 +89,7 @@ jobs:
           go-version: "1.27" # latest patch: earlier patches carry stdlib vulnerabilities (govulncheck)
           check-latest: true # the runner cache can hold an older patch with known vulnerabilities
           cache: true
+          cache-dependency-path: go.mod # the root module has no go.sum
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
@@ -111,5 +122,31 @@ jobs:
           go-version: ${{ matrix.go-version }}
           check-latest: true # the runner cache can hold an older patch with known vulnerabilities
           cache: true
+          cache-dependency-path: go.mod # the root module has no go.sum
       - name: govulncheck
         run: make vuln
+
+  # A red nightly that nobody reads hides the next crasher. Any failed job
+  # opens an issue, or comments on the open one.
+  report:
+    needs: [fuzz-targets, fuzz, cache-tests, govulncheck]
+    if: failure()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: open or update the nightly issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="nightly workflow failing"
+          body="$(date -u +%F): run $RUN_URL failed."
+          n=$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number // empty')
+          if [ -n "$n" ]; then
+            gh issue comment "$n" --body "$body"
+          else
+            gh issue create --title "$title" --body "$body Close this issue when the nightly is green again."
+          fi

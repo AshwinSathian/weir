@@ -22,7 +22,7 @@ type snapFile struct {
 
 func newSnapFile() *snapFile {
 	b := append([]byte(snapMagic), snapVersion)
-	return &snapFile{b: binary.BigEndian.AppendUint64(b, uint64(time.Now().UnixNano()))} //nolint:gosec // bit pattern
+	return &snapFile{b: binary.BigEndian.AppendUint64(b, uint64(time.Now().UnixNano()))}
 }
 
 func frame(kind byte, payload []byte) []byte {
@@ -42,7 +42,7 @@ func (f *snapFile) entry(t *testing.T, k store.Key, e *store.Entry) {
 }
 
 func (f *snapFile) epoch(tag store.Tag, at time.Time) {
-	f.b = append(f.b, frame(snapKindEpoch, binary.BigEndian.AppendUint64(tag[:], uint64(at.UnixNano())))...) //nolint:gosec // bit pattern
+	f.b = append(f.b, frame(snapKindEpoch, binary.BigEndian.AppendUint64(tag[:], uint64(at.UnixNano())))...)
 	f.count++
 }
 

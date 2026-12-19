@@ -46,6 +46,9 @@ jobs:
           go-version: "1.27" # latest patch: earlier patches carry stdlib vulnerabilities (govulncheck)
           check-latest: true # the runner cache can hold an older patch with known vulnerabilities
           cache: true
+          cache-dependency-path: |
+            go.mod
+            **/go.sum
       # COUNT runs of each test, shuffled, under the race detector, two runs
       # per process. The race detector keeps the state of every goroutine a
       # process has started, so one process with -count=100 grows by about
@@ -63,6 +66,37 @@ jobs:
             left=$(( left - n ))
           done
 
+  # The same repetition for the sub-modules, each on its own go.mod.
+  repeat-modules:
+    if: inputs.repeat
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        module: [caddy, store/valkey, observe/prom]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: "1.27" # latest patch: earlier patches carry stdlib vulnerabilities (govulncheck)
+          check-latest: true # the runner cache can hold an older patch with known vulnerabilities
+          cache: true
+          cache-dependency-path: |
+            go.mod
+            **/go.sum
+      - name: module tests, repeated
+        env:
+          COUNT: ${{ inputs.count }}
+        working-directory: ${{ matrix.module }}
+        run: |
+          left="$COUNT"
+          while [ "$left" -gt 0 ]; do
+            n=$(( left < 2 ? left : 2 ))
+            GOWORK=off go test -race -shuffle=on -count="$n" -timeout 30m ./...
+            left=$(( left - n ))
+          done
+
   fuzz-targets:
     if: inputs.fuzz
     runs-on: ubuntu-latest
@@ -75,6 +109,9 @@ jobs:
           go-version: "1.27" # latest patch: earlier patches carry stdlib vulnerabilities (govulncheck)
           check-latest: true # the runner cache can hold an older patch with known vulnerabilities
           cache: true
+          cache-dependency-path: |
+            go.mod
+            **/go.sum
       - id: list
         name: list fuzz targets
         run: |
@@ -103,6 +140,9 @@ jobs:
           go-version: "1.27" # latest patch: earlier patches carry stdlib vulnerabilities (govulncheck)
           check-latest: true # the runner cache can hold an older patch with known vulnerabilities
           cache: true
+          cache-dependency-path: |
+            go.mod
+            **/go.sum
       - name: fuzz ${{ matrix.target }}
         env:
           FUZZTIME: ${{ inputs.fuzztime }}
@@ -127,6 +167,9 @@ jobs:
           go-version: "1.27" # latest patch: earlier patches carry stdlib vulnerabilities (govulncheck)
           check-latest: true # the runner cache can hold an older patch with known vulnerabilities
           cache: true
+          cache-dependency-path: |
+            go.mod
+            **/go.sum
       # NFR-5: the allocation bound holds on any machine; ns/op is judged on
       # the reference machine, so it is printed here and not gated.
       - name: ServeHitSmall allocations

@@ -4,6 +4,13 @@ Format: one section per release, newest first. Changes land under "Unreleased" i
 
 ## Unreleased
 
+### Tooling
+
+- The test that keeps `Origin.Fetch` in one place type-checks the package, so a method value, a type assertion to `OriginFunc` or an alias of `safeFetch` no longer slips past it. The standard-library-only check covers darwin, windows, 386 and wasm and every custom build tag. `scripts/trace.sh` counts a citation only inside a `Test` or `Fuzz` function and its doc comment, and now traces threat IDs.
+- CI: a `portability` job (darwin, windows and 386, the tagged files, a 90% coverage floor), cancelled runs on a new push, job timeouts. Nightly keeps its fuzz corpus between runs and opens an issue when it fails. `release-gate` repeats the sub-modules' race tests too.
+- `scripts/cache-tests.sh` fails on a test that now passes as well as on one that now fails (record it with `UPDATE=1`), reports a test that changed only once as flaky, refuses a suite ref the baseline was not made with, installs the suite's packages from a committed lockfile and picks free ports. The Caddy end-to-end tests pick free ports too.
+- Lint covers the `integration` and `load` tagged files and refuses unused `//nolint` directives.
+
 ## v1.2.0 (2026-10-22)
 
 Over-size responses shared among waiting clients, coalescing across nodes and a local tier for the Valkey store, Go 1.26 support, and fixes for the scenarios the second comparison round showed Weir losing. Four defaults change; each entry under "Changed behavior" gives the way back.

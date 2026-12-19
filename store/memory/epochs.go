@@ -118,7 +118,7 @@ func (ep *epochs) set(t store.Tag, e store.Epoch) error {
 			sec++
 		}
 		sec = max(1, sec)
-		c := uint32(min(sec, math.MaxUint32)) //nolint:gosec // clamped to uint32 range
+		c := uint32(min(sec, math.MaxUint32))
 		i, j := ep.cells(t)
 		p := ep.planes[e.Mode-1]
 		raise32(&p[i], c)

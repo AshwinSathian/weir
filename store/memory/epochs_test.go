@@ -44,7 +44,7 @@ func TestInvalidationFloodBounded(t *testing.T) {
 	mode := func(i int) store.EpochMode { return store.EpochSoft + store.EpochMode(i%2) }
 	i := 0
 	allocs := testing.AllocsPerRun(n-1, func() {
-		if err := s.SetEpoch(ctx, numTag(uint64(i)), store.Epoch{At: at(i), Mode: mode(i)}); err != nil { //nolint:gosec // i >= 0
+		if err := s.SetEpoch(ctx, numTag(uint64(i)), store.Epoch{At: at(i), Mode: mode(i)}); err != nil {
 			t.Fatal(err)
 		}
 		i++
@@ -56,7 +56,7 @@ func TestInvalidationFloodBounded(t *testing.T) {
 		t.Errorf("hard table holds %d tags after soft epochs", len(s.ep.hard))
 	}
 	for j := range i {
-		ep, ok, err := s.NewestEpoch(ctx, []store.Tag{numTag(uint64(j))}, at(j)) //nolint:gosec // j >= 0
+		ep, ok, err := s.NewestEpoch(ctx, []store.Tag{numTag(uint64(j))}, at(j))
 		if err != nil || !ok || ep.Mode < mode(j) || ep.At.Before(at(j)) {
 			t.Fatalf("tag %d: NewestEpoch = %+v, %v, %v; want mode >= %d at >= %v", j, ep, ok, err, mode(j), at(j))
 		}
@@ -231,7 +231,7 @@ func TestRetentionClamp(t *testing.T) {
 		for i, c := range recs {
 			e := entry(10)
 			e.RequestTime, e.StoredAt, e.Expires = c.req, c.sto, now.Add(48*time.Hour)
-			if err := s.Set(ctx, numKey(uint64(i)), e); err != nil { //nolint:gosec // i >= 0
+			if err := s.Set(ctx, numKey(uint64(i)), e); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -245,7 +245,7 @@ func TestRetentionClamp(t *testing.T) {
 		for _, at := range []time.Duration{39, 41, 49, 51, 59, 61} {
 			time.Sleep(time.Until(now.Add(at * time.Minute)))
 			for i, c := range recs {
-				_, err := s.Get(ctx, numKey(uint64(i))) //nolint:gosec // i >= 0
+				_, err := s.Get(ctx, numKey(uint64(i)))
 				if live, want := err == nil, at*time.Minute < c.life; live != want {
 					t.Errorf("after %v, record %d live = %v, want %v", at*time.Minute, i, live, want)
 				}
@@ -264,7 +264,7 @@ func TestSharedTagsSkipInvalidPlane(t *testing.T) {
 	ctx := t.Context()
 	base := time.Now().Add(time.Minute)
 	for i := range 4096 { // every one of the 16 cells, many times over
-		if err := s.SetEpoch(ctx, numTag(uint64(i)+100), store.Epoch{At: base.Add(time.Minute), Mode: store.EpochInvalid}); err != nil { //nolint:gosec // i >= 0
+		if err := s.SetEpoch(ctx, numTag(uint64(i)+100), store.Epoch{At: base.Add(time.Minute), Mode: store.EpochInvalid}); err != nil {
 			t.Fatal(err)
 		}
 	}

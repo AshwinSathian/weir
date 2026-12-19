@@ -121,7 +121,7 @@ func customBuildTags(t *testing.T) []string {
 				continue
 			}
 			for _, w := range strings.FieldsFunc(line[len("//go:build "):], func(r rune) bool {
-				return !(r == '_' || r == '.' || unicode.IsLetter(r) || unicode.IsDigit(r))
+				return r != '_' && r != '.' && !unicode.IsLetter(r) && !unicode.IsDigit(r)
 			}) {
 				if !known[w] && !strings.HasPrefix(w, "go1.") {
 					tags[w] = true
