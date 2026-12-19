@@ -4,8 +4,13 @@ Format: one section per release, newest first. Changes land under "Unreleased" i
 
 ## Unreleased
 
+### Added
+
+- `store/memory`: `Store.SnapshotLoad()` reports what `New` did with the snapshot file (records loaded, skipped, expired, dropped, and whether the load failed closed).
+
 ### Fixed
 
+- `store/memory`: one snapshot record larger than the store's current `MaxObjectBytes` no longer discards the whole snapshot; it is passed over and the rest load. A hard epoch in the snapshot timed after the load is loaded at the load time.
 - `store/valkey`: a vary spec written by a newer codec (one with fields this version skips) no longer makes every swap by this version fail; the swap compares against the stored bytes once they decode to the record the caller read.
 - `store/valkey` local tier: a `Get` that read the server while this node's own `Set` was on the wire could keep the older record as the local copy until its expiry.
 

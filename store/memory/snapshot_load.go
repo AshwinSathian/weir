@@ -20,12 +20,30 @@ const (
 	snapEpochLen   = len(store.Tag{}) + 8
 )
 
+// SnapshotLoad reports what New did with the snapshot file (FR-SNP-2). All
+// zero when there was none, or none it could read.
+type SnapshotLoad struct {
+	Loaded  int  // records now in the store
+	Skipped int  // failed CRC or decoding, unknown kind, or rejected epoch
+	Expired int  // past Expires
+	Dropped int  // beyond MaxBytes (FR-SNP-3) or MaxObjectBytes
+	Lost    bool // a record that may have been a hard epoch was not applied; everything loaded is hard-purged
+}
+
+// SnapshotLoad returns what New did with the snapshot file. A cold start
+// after a restart shows up here: Lost, or Loaded zero with Dropped or
+// Skipped above zero.
+func (s *Store) SnapshotLoad() SnapshotLoad {
+	l := s.snapLoad
+	return SnapshotLoad{Loaded: l.loaded, Skipped: l.skipped, Expired: l.expired, Dropped: l.dropped, Lost: l.lost}
+}
+
 // snapLoadStats counts what the loader did with each record (FR-SNP-2).
 type snapLoadStats struct {
 	loaded  int // records now in the store
 	skipped int // failed CRC or decoding, unknown kind, or rejected epoch
 	expired int // past Expires
-	dropped int // beyond MaxBytes (FR-SNP-3)
+	dropped int // beyond MaxBytes (FR-SNP-3) or MaxObjectBytes (STO-15)
 	// lost: a record that may have been a hard epoch could not be applied
 	// (bad CRC, unknown kind, framing break, rejected epoch, or fewer
 	// records than the trailer counts). The loader then fails closed.
@@ -153,9 +171,24 @@ func (s *Store) readRecords(lr *io.LimitedReader) error {
 			return err
 		}
 		n, err := binary.ReadUvarint(r)
-		if left := uint64(lr.N) + uint64(r.Buffered()); err != nil || n > maxRec || n+4 > left { //nolint:gosec // both non-negative
+		if left := uint64(lr.N) + uint64(r.Buffered()); err != nil || n+4 > left { //nolint:gosec // both non-negative
 			s.snapLoad.skipped++
 			return errors.New("store: memory: snapshot: bad record length")
+		}
+		if n > maxRec {
+			// STO-15: an entry larger than this store's MaxObjectBytes (the
+			// limit was lowered since the write) is passed over, not read:
+			// its CRC is checked while streaming, so the next record is
+			// found and nothing else is lost. Any other kind that large
+			// cannot be ours, and the framing is not trusted past it.
+			if kind != snapKindEntry {
+				s.snapLoad.skipped++
+				return errors.New("store: memory: snapshot: bad record length")
+			}
+			if err := s.skipRecord(r, kind, n); err != nil {
+				return err
+			}
+			continue
 		}
 		buf := append(make([]byte, 0, 1+binary.MaxVarintLen64+int(n)+4), kind) //nolint:gosec // n <= maxRec
 		buf = binary.AppendUvarint(buf, n)
@@ -174,6 +207,32 @@ func (s *Store) readRecords(lr *io.LimitedReader) error {
 		}
 		s.loadRecord(kind, buf[start:len(body)])
 	}
+}
+
+// skipRecord reads past an entry record of n bytes without holding it,
+// checking its CRC on the way. A sound record counts as dropped (it does
+// not fit this store); a damaged one is lost, since it may have been
+// anything.
+func (s *Store) skipRecord(r io.Reader, kind byte, n uint64) error {
+	h := crc32.New(castagnoli)
+	_, _ = h.Write(binary.AppendUvarint([]byte{kind}, n))
+	if _, err := io.CopyN(h, r, int64(n)); err != nil { //nolint:gosec // n+4 <= bytes left in the file
+		s.snapLoad.skipped++
+		return err
+	}
+	var sum [4]byte
+	if _, err := io.ReadFull(r, sum[:]); err != nil {
+		s.snapLoad.skipped++
+		return err
+	}
+	s.snapLoad.seen++
+	if binary.BigEndian.Uint32(sum[:]) != h.Sum32() {
+		s.snapLoad.skipped++
+		s.snapLoad.lost = true
+		return nil
+	}
+	s.snapLoad.dropped++
+	return nil
 }
 
 func (s *Store) loadRecord(kind byte, p []byte) {
@@ -212,6 +271,12 @@ func (s *Store) loadRecord(kind byte, p []byte) {
 			return
 		}
 		at := time.Unix(0, int64(binary.BigEndian.Uint64(p[len(store.Tag{}):]))) //nolint:gosec // bit pattern
+		// STO-5: a hard epoch from a writer whose clock ran ahead, or a clock
+		// set back since, would purge everything stored until real time
+		// catches up. Now is as strong as any later time for what is loaded.
+		if now := time.Now(); at.After(now) {
+			at = now
+		}
 		if err := s.ep.set(store.Tag(p[:len(store.Tag{})]), store.Epoch{At: at, Mode: store.EpochHard}); err != nil {
 			st.skipped++
 			st.lost = true
