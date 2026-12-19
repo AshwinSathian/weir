@@ -689,7 +689,9 @@ func TestPurgeGroupsAndStoreErrors(t *testing.T) {
 		serve(t, e, getReq("/a"), o)
 		time.Sleep(time.Second)
 		mustPurge(t, e, weir.Purge{Origin: "HTTPS://Example.com:443", Groups: []string{"g", "h", "", strings.Repeat("x", 128)}})
-		mustPurge(t, e, weir.Purge{})
+		if err := e.Purge(t.Context(), weir.Purge{}); !errors.Is(err, weir.ErrInvalidRequest) {
+			t.Fatalf("empty Purge = %v, want a request error", err)
+		}
 		err = e.Purge(t.Context(), weir.Purge{Mode: weir.PurgeHard, URLs: []string{"https://example.com/a", "https://example.com/b"}})
 		if !errors.Is(err, store.ErrUnavailable) {
 			t.Fatalf("hard purge past MaxHardEpochs = %v, want store.ErrUnavailable", err)

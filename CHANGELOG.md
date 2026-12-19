@@ -4,6 +4,19 @@ Format: one section per release, newest first. Changes land under "Unreleased" i
 
 ## Unreleased
 
+### Changed behavior
+
+- `New` refuses more configurations with `ErrInvalidConfig`. Ceilings on fields that size a structure or a per-request scan: `Key.MaxVaryHeaders` 64, `Key.MaxVariants` 256, `Limiter.MaxConcurrent`, `Limiter.AdaptiveMax` and `Limiter.MaxQueue` 65536, `MissRate.TopK` 4096, `Negative.TTL` one hour, `Limits.MaxPathBytes` and `Limits.MaxQueryBytes` 1 MiB, `Limits.MaxQueryParams` and `Limits.MaxKeyedHeaderBytes` 65536, `Limits.MaxGroups` 1024, `Limits.MaxGroupBytes` 4096; `Breaker.HalfOpenProbes` may not exceed `Limiter.MaxConcurrent`. `MissRate.TopK: math.MaxInt32` used to kill the process at `New`.
+- `New` refuses settings that can never take effect: an entry of `Storable.StreamTypes` that is not `type/subtype` (an empty entry stopped storage of every response without a `Content-Type`), a cookie in both `Key.Cookies` and `Bypass.Cookies`, a name in both `Key.QueryKeep` and `Key.QueryDrop`, an empty name in either, and `*` in `Key.AcceptEncoding`.
+- An `Observer` panic is recovered: the event is dropped and the first panic is logged at error level. Before, a panic on `EvFetchEnd` was answered as an origin error (502) and counted by the breaker.
+- `Serve` and `Warm` with a nil context, a nil origin or (`Warm`) a nil request sequence return a `RequestError` (`nil-context`, `nil-origin`, `nil-requests`). Before, a nil context panicked inside an engine goroutine and a nil origin came back as an origin panic.
+- `Purge` with nothing to purge returns a `RequestError` with reason `purge-empty`, where it returned nil.
+- `SetMode(ModeNormal, 0)` is accepted (the ttl is ignored for `ModeNormal`), and `SetMode` after `Close` returns `ErrClosed`.
+
+### Added
+
+- `Engine.Mode()` returns the incident mode in effect and when it reverts.
+
 ## v1.2.0 (2026-10-22)
 
 Over-size responses shared among waiting clients, coalescing across nodes and a local tier for the Valkey store, Go 1.26 support, and fixes for the scenarios the second comparison round showed Weir losing. Four defaults change; each entry under "Changed behavior" gives the way back.

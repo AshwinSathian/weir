@@ -76,8 +76,16 @@ func (e *Engine) serve(ctx context.Context, req *Request, origin Origin, c *keys
 	if e.closed.Load() {
 		return nil, ErrClosed
 	}
-	if req == nil {
+	// Caller bugs are refused here, on the caller's goroutine: a nil ctx or
+	// origin used to panic inside an engine goroutine, where no caller can
+	// recover it, or came back as an origin failure (502).
+	switch {
+	case req == nil:
 		return nil, &RequestError{Reason: "nil-request"}
+	case ctx == nil:
+		return nil, &RequestError{Reason: "nil-context"}
+	case origin == nil:
+		return nil, &RequestError{Reason: "nil-origin"}
 	}
 	// The forwarded header is built when a path first needs it (shared):
 	// a hit reads only the key (NFR-5).

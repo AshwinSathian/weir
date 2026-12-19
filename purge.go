@@ -181,7 +181,9 @@ func (e *Engine) Purge(ctx context.Context, p Purge) error {
 		}
 	}
 	if len(tags) == 0 {
-		return nil
+		// A Purge that names nothing used to succeed silently; an operator
+		// tool that dropped its arguments looked like it had purged.
+		return &RequestError{Reason: "purge-empty"}
 	}
 	ep := store.Epoch{At: time.Now(), Mode: mode}
 	for i, t := range tags {

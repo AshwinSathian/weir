@@ -135,7 +135,7 @@ func (e *Engine) Warm(ctx context.Context, reqs iter.Seq[*Request], origin Origi
 // if the engine created it.
 func (e *Engine) Close(ctx context.Context) error
 
-// SetMode switches incident modes for ttl (required, at most 24 h); see §14.7.
+// SetMode switches incident modes for ttl (required, at most 24 h, ignored for ModeNormal); see §14.7.
 func (e *Engine) SetMode(m Mode, ttl time.Duration) error
 
 // Stats returns point-in-time gauges for exporters: in-flight origin fetches,
@@ -650,7 +650,7 @@ Open: none.
 
 ### 14.7 Incident modes (D33)
 
-- FR-MODE-1. `Engine.SetMode(m Mode, ttl time.Duration) error` switches between `ModeNormal`, `ModeStaleOnError` and `ModeBypass`. `ttl` is required, at most 24 h; the mode reverts to normal when it expires. Modes are not persisted across restarts. Every change emits `EvMode` and a log line.
+- FR-MODE-1. `Engine.SetMode(m Mode, ttl time.Duration) error` switches between `ModeNormal`, `ModeStaleOnError` and `ModeBypass`. `ttl` is required for the incident modes, at most 24 h, and ignored for `ModeNormal`; the mode reverts to normal when it expires. `Engine.Mode()` returns the mode in effect and its expiry. After `Close` starts, `SetMode` returns `ErrClosed`. Modes are not persisted across restarts. Every change emits `EvMode` and a log line.
 - FR-MODE-2. `ModeStaleOnError`: on any error condition (FR-STL-2), a stored entry may be served stale even without an SIE window, up to 24 h of staleness. It still never serves entries that are hard-purged, invalidated, or marked `must-revalidate`, `proxy-revalidate`, `no-cache` or `s-maxage` (RFC 9111 §4.2.4 allows stale when disconnected but not against those directives; §5.2.2.10 gives `s-maxage` the semantics of `proxy-revalidate`); an explicit `stale-if-error` still applies within its own window on an `s-maxage` entry, and never on a `must-revalidate`, `proxy-revalidate` or `no-cache` one (FR-STL-3). The mode widens what may be served, not what is kept: retention (04 §4.2) holds an entry past its lifetime only for its SWR or SIE window plus `Freshness.Keep` (5 min) when it has a validator, so by default the reach is minutes, not 24 h. Operators who want deeper incident reach raise `Freshness.Keep` or `Freshness.DefaultStaleIfError` ahead of time.
 - FR-MODE-3. `ModeBypass`: every request is handled as pass-through (FR-FWD-3), still through the limiter and breaker, never stored. Existing entries are untouched. The one exception is `only-if-cached`, which gets `ErrOnlyIfCached` without contacting the origin (FR-SRV-6); the stored entry is not served, since the mode exists for when the cache is suspect.
 
