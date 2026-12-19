@@ -712,7 +712,7 @@ func TestTruncatedStreamAborts(t *testing.T) {
 		defer func() { got = recover() }()
 		_ = h.ServeHTTP(w, r, next)
 	}()
-	if got != http.ErrAbortHandler {
+	if e, ok := got.(error); !ok || !errors.Is(e, http.ErrAbortHandler) {
 		t.Fatalf("recovered %v after %d bytes with status %d, want http.ErrAbortHandler", got, w.Body.Len(), w.Code)
 	}
 }

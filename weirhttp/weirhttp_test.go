@@ -748,7 +748,7 @@ func TestMiddlewareAbortsTruncatedStream(t *testing.T) {
 		}
 		defer resp.Body.Close()
 		b, err := io.ReadAll(resp.Body)
-		if resp.StatusCode != 200 || err == nil {
+		if resp.StatusCode != http.StatusOK || err == nil {
 			t.Fatalf("status %d, %d bytes, read error %v; want a read error", resp.StatusCode, len(b), err)
 		}
 	})
