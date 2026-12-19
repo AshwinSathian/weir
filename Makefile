@@ -96,12 +96,13 @@ cache-tests:
 compare:
 	@bench/compare/run.sh $(ARGS)
 
+## vuln: govulncheck on every module; scripts/vuln-allow.txt lists unfixable findings with an expiry
 vuln:
-	go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 ./...
-	@for m in $(SUBMODULES); do \
+	scripts/vuln.sh
+	@fail=0; for m in $(SUBMODULES); do \
 	  echo "== $$m"; \
-	  (cd $$m && GOWORK=off go run golang.org/x/vuln/cmd/govulncheck@v1.8.0 ./...) || exit 1; \
-	done
+	  (cd $$m && GOWORK=off $(CURDIR)/scripts/vuln.sh) || fail=1; \
+	done; exit $$fail
 
 ## card ID=P0-02: print one task card; next: print the next open card
 card:
