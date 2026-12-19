@@ -9,7 +9,7 @@ The seed scattered a test strategy under each failure mode. This document turns 
 
 ## 1. Rules
 
-1. Every requirement ID in the spec (`FR-*`, `NFR-*`) and every invariant (`INV-*`) is cited by at least one test, in a comment on the line above the test function: `// FR-COA-4, T-19`. A script (`scripts/trace.sh`, added in Phase 0) lists requirement IDs with no citing test; Phase 1 is not done while the list is non-empty.
+1. Every requirement ID in the spec (`FR-*`, `NFR-*`), every invariant (`INV-*`) and every threat row (`T-*`) whose mitigation is not "accepted" or "covered by" other tests is cited by at least one test, in the doc comment or body of a top-level `Test` or `Fuzz` function: `// FR-COA-4, T-19`. A citation anywhere else in a test file (a helper, a table outside the function, a stray comment) does not count, and neither do files under the manual `load` tag. `scripts/trace.sh` lists the IDs with no citing test; `make check` fails while the list is non-empty.
 2. Tests that involve time, timeouts, tickers or concurrency run inside `synctest.Test`. No unit or component test calls `time.Sleep` on the real clock or relies on wall-clock timing to pass. Engines, stores, test origins and test servers are created inside the bubble (channels and timers created outside a bubble panic when used inside it), and closed before the bubble function returns.
    Exception: tests under the `integration` build tag use the real clock (remote stores, and the two-node Caddy test, which runs two Caddy processes against one Valkey and polls observable state). `make test-valkey` runs them.
    Exception: the `caddytest` end-to-end files in `caddy/` start a real in-process Caddy with real listeners, which a synctest bubble cannot hold. They use the real clock without a build tag (so `make check` and CI run them), wait by polling observable state, and name each fixed pause in a comment. They skip under `-short`; a skip outside `-short` (the harness could not start its admin port) is turned into a failure so CI cannot pass with no coverage. They bind to 127.0.0.1 and use the fixed ports 2999 (admin) and 9080, so no other caddytest package may run in parallel.
@@ -335,7 +335,7 @@ On every push and pull request:
 3. `go test -race -shuffle=on -count=1 ./...` for the root module from the workspace root (`./...` lists only the root module's packages) and for each sub-module with `GOWORK=off` (`make modules`), on each supported Go release that is at or above the `go.mod` minimum (D42; 1.26 and 1.27 until Go 1.28 ships).
 4. `go list -deps ./...` check for the root module: no import outside the standard library and the module itself (NFR-6).
 5. `govulncheck ./...`.
-6. `scripts/trace.sh` requirement coverage report (`make check` runs it in strict mode; IDs of M11 and later cards are allowlisted until their cards land).
+6. `scripts/trace.sh` requirement, invariant and threat coverage report (`make check` runs it in strict mode; no ID is exempt).
 7. Coverage report (`go test -coverprofile`); informational, target ≥ 85% of statements for `internal/*` and the root package.
 
 Nightly: fuzzing (§5), cache-tests (§8), load tests (§9).

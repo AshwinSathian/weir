@@ -46,7 +46,7 @@ func ccDirectives(resp *weir.Response) map[string]bool {
 	return m
 }
 
-// E1, E7, T-36: a created assignment adds Set-Cookie to that client's
+// E1, E7, T-36, T-48: a created assignment adds Set-Cookie to that client's
 // response only. A request carrying the cookie gets none, and a hit for a new
 // visitor gets that visitor's own cookie, never the first one's.
 func TestSetCookiePerClientOnly(t *testing.T) {

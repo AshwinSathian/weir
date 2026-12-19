@@ -33,7 +33,7 @@ func TestExperimentsDefaults(t *testing.T) {
 	}
 }
 
-// E5, T-35, T-15: load rejects what would leak, spoof or blow up the key space.
+// E5, T-35, T-15, T-46: load rejects what would leak, spoof or blow up the key space.
 func TestExperimentsConfigRejects(t *testing.T) {
 	tests := []struct {
 		name string
