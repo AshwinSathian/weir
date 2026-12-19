@@ -293,9 +293,9 @@ func TestDefaultTransportIgnoresProxyEnv(t *testing.T) {
 
 // FR-UPG-1, INV-1: an Upgrade without a websocket token (h2c from curl
 // --http2 on an http URL, or an invented one) is served through the engine
-// and keyed like a plain request;
-// the origin never sees Upgrade or HTTP2-Settings. h2c next to websocket
-// still routes around the engine (T-44).
+// and keyed like a plain request; the origin never sees Upgrade or
+// HTTP2-Settings. h2c next to websocket still routes around the engine
+// (T-44).
 func TestH2CUpgradeServedNormally(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := &seen{}

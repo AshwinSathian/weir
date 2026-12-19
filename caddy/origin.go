@@ -79,14 +79,16 @@ func newNextOrigin(next caddyhttp.Handler, base *http.Request, log *slog.Logger,
 // ctx keeps the creating request's values, Caddy's replacer and vars among
 // them, but none of its cancellation (FR-COA-9).
 func (o nextOrigin) Fetch(ctx context.Context, fwd *weir.Request) (*weir.Response, error) {
-	h := weirhttp.HandlerOrigin{Handler: http.HandlerFunc(o.serve)}
+	h := weirhttp.HandlerOrigin{Handler: http.HandlerFunc(func(w http.ResponseWriter, hr *http.Request) {
+		o.serve(w, hr, fwd.PassThrough)
+	})}
 	return h.Fetch(ctx, fwd)
 }
 
 // serve receives the request HandlerOrigin built from the forwarded one and
 // merges it onto a clone of base, so Caddy-owned fields (RemoteAddr, context
 // values) stay while everything the origin can see comes from fwd (INV-1).
-func (o nextOrigin) serve(w http.ResponseWriter, hr *http.Request) {
+func (o nextOrigin) serve(w http.ResponseWriter, hr *http.Request, passThrough bool) {
 	ctx := hr.Context()
 	if o.vars != nil {
 		// A copy per fetch: two fetches of one request can overlap (a Range
@@ -110,6 +112,14 @@ func (o nextOrigin) serve(w http.ResponseWriter, hr *http.Request) {
 	r.Method, r.URL, r.RequestURI, r.Host = hr.Method, hr.URL, hr.RequestURI, hr.Host
 	r.Header, r.Body, r.ContentLength, r.TLS = hr.Header, hr.Body, hr.ContentLength, hr.TLS
 	r.Proto, r.ProtoMajor, r.ProtoMinor = hr.Proto, hr.ProtoMajor, hr.ProtoMinor
+	if passThrough && o.base.TLS != nil {
+		// ADP-9: a request passed through is answered for this client alone,
+		// so handlers behind weir keep its real TLS state ({http.request.tls.*}
+		// placeholders, client certificates for mTLS forwarding). A cacheable
+		// fetch keeps the empty state HandlerOrigin built: a client
+		// certificate is not keyed (INV-1).
+		r.TLS = o.base.TLS
+	}
 	// Parsed state of the client's request does not describe the forwarded one.
 	r.Form, r.PostForm, r.MultipartForm, r.Trailer, r.TransferEncoding = nil, nil, nil, nil, nil
 	// The client's body rewinder and cancel hook must not outlive the swap (INV-1).
@@ -143,7 +153,10 @@ func (o nextOrigin) serve(w http.ResponseWriter, hr *http.Request) {
 		return
 	}
 	if o.log != nil {
-		o.log.Debug("weir: next handler failed", "error", err)
+		// ADP-8: at Debug the operator saw 502s and an opening breaker with
+		// no cause at the default level. The log is the operator's; the
+		// client and handle_errors still get only errNextFailed.
+		o.log.Warn("weir: next handler failed", "error", err)
 	}
 	// ponytail: HandlerOrigin has no error channel, so the failure leaves as a
 	// panic it recovers into weir.ErrOrigin (502). Upgrade path: an Origin

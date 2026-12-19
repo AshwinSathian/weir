@@ -3,6 +3,7 @@ package weircaddy
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -450,7 +451,9 @@ func TestNextErrorTextIsHidden(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			var buf bytes.Buffer
-			log := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			// ADP-8: the cause is logged at the default level (Info), not
+			// only at Debug.
+			log := slog.New(slog.NewTextHandler(&buf, nil))
 			next := caddyhttp.HandlerFunc(func(http.ResponseWriter, *http.Request) error { return boom })
 			fwd := &weir.Request{Method: http.MethodGet, Scheme: "http", Host: "example.com", Path: "/a", Header: http.Header{}}
 			_, err := newNextOrigin(next, base, log, false).Fetch(context.Background(), fwd)
@@ -748,6 +751,37 @@ func TestNextOriginCopiesRouteGroups(t *testing.T) {
 		_ = resp.Body.Close()
 		if string(b) != "assets" {
 			t.Fatalf("fetch %d reached %q, want the handle block", i, b)
+		}
+	}
+}
+
+// ADP-9 of the v1.2.0 review: a request passed through keeps the client's
+// TLS state behind weir (mTLS identity, {http.request.tls.*}); a cacheable
+// fetch, whose response is shared, gets the empty state (INV-1).
+func TestNextOriginTLSOnPassThrough(t *testing.T) {
+	base := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "https://example.com/a", strings.NewReader("x"))
+	base.TLS = &tls.ConnectionState{ServerName: "client.example"}
+	var got string
+	next := caddyhttp.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) error {
+		got = ""
+		if r.TLS != nil {
+			got = r.TLS.ServerName
+		}
+		return nil
+	})
+	o := newNextOrigin(next, base, nil, false)
+	for _, tc := range []struct {
+		pass bool
+		want string
+	}{{true, "client.example"}, {false, ""}} {
+		fwd := &weir.Request{Method: http.MethodPost, Scheme: "https", Host: "example.com", Path: "/a", PassThrough: tc.pass, Header: http.Header{}}
+		resp, err := o.Fetch(context.Background(), fwd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if got != tc.want {
+			t.Errorf("PassThrough %v: TLS server name %q, want %q", tc.pass, got, tc.want)
 		}
 	}
 }
