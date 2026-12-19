@@ -3,6 +3,7 @@ package weir_test
 import (
 	"errors"
 	"net/http"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -102,7 +103,10 @@ func TestRequestMaxAgeAndMinFresh(t *testing.T) {
 // FR-STO-14: an encoded response is stored under the coding that was asked
 // for, even when the origin sent no Vary. Before v1.1 a gzip body without
 // Vary was stored under the URL and served to a client that had asked for
-// identity.
+// identity. Since v1.3 an identity client's plain answer is stored as the
+// identity variant next to the gzip one instead of replacing it (SEC-7 of
+// the v1.2 review), and every response keyed on the coding says so in Vary
+// (RFC 9110 §12.5.5), so a cache downstream keys it too.
 func TestEncodedResponseVariesOnAcceptEncoding(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		e := newEngine(t, cacheCfg)
@@ -118,22 +122,33 @@ func TestEncodedResponseVariesOnAcceptEncoding(t *testing.T) {
 			return respond(http.StatusOK, h, "plain"), nil
 		}})
 		gz := func() *weir.Request { return withHeader(getReq("/a"), "Accept-Encoding", "gzip") }
+		varies := func(name string, resp *weir.Response) {
+			t.Helper()
+			if !strings.Contains(strings.Join(resp.Header["Vary"], ","), "Accept-Encoding") {
+				t.Fatalf("%s: Vary = %q, want Accept-Encoding", name, resp.Header["Vary"])
+			}
+		}
 
-		if _, body := serve(t, e, gz(), o); body != "zipped" {
+		resp, body := serve(t, e, gz(), o)
+		if body != "zipped" {
 			t.Fatalf("gzip client got %q", body)
 		}
+		varies("gzip miss", resp)
 		if resp, body := serve(t, e, getReq("/a"), o); body != "plain" || resp.Cache.Hit {
 			t.Fatalf("a client that asked for identity got %q (hit %v), want the origin's plain body", body, resp.Cache.Hit)
 		}
-		// The plain response carries no Vary and no coding, so it is stored
-		// for every coding and replaces the gzip variant (01 FR-KEY-7: a
-		// response without Vary answers every request). A gzip client then
-		// gets the plain body, which it can read; the reverse never happens.
 		if resp, body := serve(t, e, getReq("/a"), o); body != "plain" || !resp.Cache.Hit {
 			t.Fatalf("identity client's second request: %q (hit %v), want a hit with plain", body, resp.Cache.Hit)
+		} else {
+			varies("identity hit", resp)
 		}
-		if _, body := serve(t, e, gz(), o); body != "plain" && body != "zipped" {
-			t.Fatalf("gzip client got %q", body)
+		if resp, body := serve(t, e, gz(), o); body != "zipped" || !resp.Cache.Hit {
+			t.Fatalf("gzip client after an identity request: %q (hit %v), want the stored gzip variant", body, resp.Cache.Hit)
+		} else {
+			varies("gzip hit", resp)
+		}
+		if n := o.Calls("/a"); n != 2 {
+			t.Fatalf("origin calls = %d, want 2 (one per coding)", n)
 		}
 
 		// A plain response is stored once for every coding, as before.

@@ -17,6 +17,7 @@ import (
 // every field, Set-Cookie included (FR-STO-6).
 func buildEntry(cfg *Config, c *keys.Classified, resp *Response, body []byte, reqTime, respTime time.Time, d storeDecision) *store.Entry {
 	h := storedHeader(resp.Header, cfg.Storable.StripSetCookie)
+	varyAcceptEncoding(h, &d)
 	date, ok := httpcc.ParseDate(h.Get("Date"))
 	if !ok { // FR-STO-13
 		date = respTime

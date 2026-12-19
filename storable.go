@@ -42,15 +42,14 @@ func storability(cfg *Config, c *keys.Classified, resp *Response, body []byte, r
 	h := resp.Header
 	var star bool
 	d.varyNames, star = keys.VaryNames(h["Vary"])
-	if encoded(h["Content-Encoding"]) && !star && !slices.Contains(d.varyNames, "Accept-Encoding") {
+	if encoded(h["Content-Encoding"]) && !star {
 		// FR-STO-14: an encoded response depends on the coding that was asked
 		// for, whether or not the origin said so. Without the name, a gzip
 		// body stored under the URL would answer a client that asked for
 		// identity. The forwarded value is the bucket, so this is one variant
 		// per Key.AcceptEncoding coding, each holding what the origin sends
 		// for that coding.
-		d.varyNames = append(d.varyNames, "Accept-Encoding")
-		slices.Sort(d.varyNames)
+		d.varyOnEncoding()
 	}
 	statusOK := slices.Contains(cfg.Storable.Statuses, resp.StatusCode)
 	// CacheGroups.Ignore does not apply here: it switches off
@@ -91,6 +90,30 @@ func storability(cfg *Config, c *keys.Classified, resp *Response, body []byte, r
 	}
 	d.ok = true
 	return d
+}
+
+// varyOnEncoding adds Accept-Encoding to the response's vary names
+// (FR-STO-14), once.
+func (d *storeDecision) varyOnEncoding() {
+	if !slices.Contains(d.varyNames, "Accept-Encoding") {
+		d.varyNames = append(d.varyNames, "Accept-Encoding")
+		slices.Sort(d.varyNames)
+	}
+}
+
+// varyAcceptEncoding adds Accept-Encoding to h's Vary when d keys the
+// response on it and the origin did not say so (FR-STO-14, RFC 9110
+// §12.5.5), so a cache downstream keys it too. The value slice is replaced,
+// never appended to in place (04 §6.10).
+func varyAcceptEncoding(h http.Header, d *storeDecision) {
+	if !slices.Contains(d.varyNames, "Accept-Encoding") {
+		return
+	}
+	if names, _ := keys.VaryNames(h["Vary"]); slices.Contains(names, "Accept-Encoding") {
+		return
+	}
+	v := h["Vary"]
+	h["Vary"] = append(v[:len(v):len(v)], "Accept-Encoding")
 }
 
 // encoded reports a Content-Encoding that names a coding other than

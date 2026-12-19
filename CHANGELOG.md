@@ -13,6 +13,7 @@ Format: one section per release, newest first. Changes land under "Unreleased" i
 - `must-understand` in `Cache-Control` no longer lifts a `no-store` that an ignored (invalid) `CDN-Cache-Control` or `Weir-Cache-Control` carried.
 - `Range: bytes=-N` on an empty stored body gets the empty 200, not 416.
 - A body a custom `Origin` sends with a 204 is not stored.
+- Content codings: once a URI is stored per coding, a plain response without `Vary` (the answer to an `identity` request) is stored as the identity variant instead of replacing the gzip one. Before, one such request made every later gzip client get the plain body until the entry expired. Responses Weir stores per coding now carry `Vary: Accept-Encoding` even when the origin sent none.
 
 ## v1.2.0 (2026-10-22)
 
