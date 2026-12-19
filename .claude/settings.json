@@ -69,7 +69,6 @@
       "Bash(git push -f *)",
       "Bash(git push --force-with-lease *)",
       "Bash(git reset --hard *)",
-      "Bash(git branch -D *)",
       "Bash(gh repo delete *)",
       "Bash(git switch --discard-changes *)",
       "Bash(git clean *)",
