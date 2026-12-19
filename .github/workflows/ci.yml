@@ -180,7 +180,8 @@ jobs:
       - name: xcaddy build from the module proxy
         run: |
           go install github.com/caddyserver/xcaddy/cmd/xcaddy@v0.4.5
-          xcaddy build v2.11.7 \
+          # the Caddy version caddy/go.mod requires at WEIR_VERSION (v2.11.9 since v1.3.0)
+          xcaddy build v2.11.9 \
             --with github.com/AshwinSathian/weir@$WEIR_VERSION \
             --with github.com/AshwinSathian/weir/caddy@$WEIR_VERSION \
             --output ./caddy-weir
