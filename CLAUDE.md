@@ -4,7 +4,7 @@ Instructions for Claude Code (and any other agent or contributor) building Weir.
 
 ## What Weir is
 
-A Go library that sits between an HTTP server and an origin and makes shared-cache decisions per request: RFC 9111 caching plus request coalescing, TTL jitter, an origin concurrency limiter, stale-while-revalidate and stale-if-error, a circuit breaker, negative caching, lazy purges, and a cache key treated as a security boundary. Adapters (net/http now, Caddy in Phase 2) handle the wire.
+A Go library that sits between an HTTP server and an origin and makes shared-cache decisions per request: RFC 9111 caching plus request coalescing, TTL jitter, an origin concurrency limiter, stale-while-revalidate and stale-if-error, a circuit breaker, negative caching, lazy purges, and a cache key treated as a security boundary. Adapters (`weirhttp` for net/http, `caddy`) handle the wire.
 
 ## Where the truth lives
 
@@ -23,7 +23,7 @@ A Go library that sits between an HTTP server and an origin and makes shared-cac
 | Phase 3 experiment decisions | [docs/10-experiments-spec.md](docs/10-experiments-spec.md) |
 | why the project exists, failure taxonomy T6.x | [docs/00-design-doc.md](docs/00-design-doc.md) (seed; loses to 01–09 when they disagree) |
 
-These project documents override personal or plugin style rules loaded into a session. In particular, abstractions the docs specify (the `store.Store` interface with one implementation until Phase 2.5, optional capability interfaces, extension points in docs/02 §7) are required, not speculative; brevity rules in a session never shorten docs, commit bodies or PR descriptions below what this file asks for.
+These project documents override personal or plugin style rules loaded into a session. In particular, abstractions the docs specify (the `store.Store` interface, optional capability interfaces, extension points in docs/02 §7) are required, not speculative; brevity rules in a session never shorten docs, commit bodies or PR descriptions below what this file asks for.
 
 Precedence when documents disagree is in [docs/README.md](docs/README.md). A disagreement is a bug: stop, tell the user which documents conflict, and propose the fix. Do not silently pick one.
 
@@ -71,7 +71,7 @@ scripts/section.sh docs/04-lld.md 6.4    # print one doc section
 TRACE_VERBOSE=1 make trace # list requirement IDs no test cites yet
 ```
 
-Once `go.work` exists (M10-02), `make check` also runs each module with `GOWORK=off`.
+`make check` also runs each sub-module (go.work) alone with `GOWORK=off`.
 
 ## Hard rules
 
@@ -100,7 +100,7 @@ Anything under `internal/keys`, the storability rules, forwarding, and the `stor
 - Every exported identifier has a doc comment that starts with its name. Package `doc.go` files summarize the package and link the relevant doc section.
 - Comments explain why, not what. Cite requirement or threat IDs instead of repeating the spec.
 - Table-driven tests with `t.Run` names that read as behavior (`"malformed q falls back to identity"`).
-- No `init()` functions except for Caddy module registration in Phase 2. No package-level mutable state except `sync.Pool`s and the per-process `maphash.Seed`s.
+- No `init()` functions except for Caddy module registration. No package-level mutable state except `sync.Pool`s and the per-process `maphash.Seed`s.
 - Hot path (hit path in `serve.go`, `internal/keys`, memory store `Get`): no `fmt`, no `regexp`, no `strings.Split` on untrusted input, no per-call `context.WithTimeout` for in-process stores. Check allocations with `-benchmem` when touching it.
 - Keep functions small enough to test alone. `serve.go` follows the stage structure in [docs/03-hld.md §1](docs/03-hld.md).
 - Use `ponytail:` comments for deliberate simplifications with a known ceiling (for example the O(queue) walk in the limiter), naming the ceiling and the upgrade path.
@@ -129,6 +129,6 @@ Do not rely on memory for library or tool APIs. For the Go standard library use 
 
 Plain, specific, human. Mix sentence lengths. Prefer concrete numbers and names over adjectives. Avoid filler and inflated vocabulary ("robust", "seamless", "leverage", "comprehensive", "delve"), rule-of-three lists by reflex, "not just X but Y" constructions, and em dashes (use commas, parentheses or two sentences). Sentence-case headings. Bold at most once per section.
 
-## Repository layout (target)
+## Repository layout
 
-Workflow files: `docs/cards/` (task cards), `docs/progress/` (STATUS, LOG), `.claude/` (hooks, `/next-card` and `/handoff` skills, `card-reviewer` agent, permission allowlist), `scripts/` (card, section, trace), `Makefile`, `.github/` (CI, PR template). Code layout: see [docs/02-architecture.md §3](docs/02-architecture.md). In short: root package `weir` (engine), `store` (interface, codec), `store/memory`, `store/storetest`, `weirhttp`, `internal/{httpcc,keys,sfv,coalesce,limiter,breaker,missrate,testorigin}`, `examples/weirproxy`, `loadtest`, `scripts`.
+Workflow files: `docs/cards/` (task cards), `docs/progress/` (STATUS, LOG), `.claude/` (hooks, `/next-card` and `/handoff` skills, `card-reviewer` agent, permission allowlist), `scripts/` (card, section, trace), `Makefile`, `.github/` (CI, PR template). Code layout: see [docs/02-architecture.md §3](docs/02-architecture.md). In short: root package `weir` (engine), `store` (interface, codec), `store/memory`, `store/storetest`, `store/valkey`, `weirhttp`, `caddy`, `observe/prom`, `internal/{httpcc,keys,sfv,coalesce,limiter,breaker,missrate,experiments,testorigin}`, `examples/weirproxy`, `loadtest`, `scripts`.
