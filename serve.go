@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -531,7 +530,14 @@ func (e *Engine) fetchStored(ctx context.Context, sp *fetchSpec, origin Origin) 
 		}
 	case serverError(res.resp.StatusCode):
 		// Before Publish, so before the creator's respond writes to resp.
-		fr.errHeader = maps.Clone(res.resp.Header)
+		// FR-COA-6, T-8, D-R1: followers get what a shared cache could
+		// store: no Set-Cookie, no hop-by-hop fields, and no body when the
+		// origin said the answer is for the leader's request only.
+		fr.errHeader = storedHeader(res.resp.Header, true)
+		if cc := httpcc.ParseResponse(res.resp.Header); cc.NoStore || cc.Private {
+			fr.errPrivate = true
+			delete(fr.errHeader, "Content-Length")
+		}
 		emit(e.cfg.Observer, Event{Kind: EvNotStored, Time: res.respTime, Partition: c.Partition, Reason: "status"})
 	default:
 		fr.entry, fr.ci.Stored = e.storeResponse(ctx, c, res, sp)

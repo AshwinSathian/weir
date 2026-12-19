@@ -4,6 +4,10 @@ Format: one section per release, newest first. Changes land under "Unreleased" i
 
 ## Unreleased
 
+### Fixed
+
+- Coalescing: followers of a flight whose origin answered 500, 502, 503 or 504 received the leader's `Set-Cookie`, hop-by-hop fields and body, so one client's session could reach every client that joined it. Followers now get the status and the fields a shared cache could store, and no body when the response is `private` or `no-store`.
+
 ## v1.2.0 (2026-10-22)
 
 Over-size responses shared among waiting clients, coalescing across nodes and a local tier for the Valkey store, Go 1.26 support, and fixes for the scenarios the second comparison round showed Weir losing. Four defaults change; each entry under "Changed behavior" gives the way back.

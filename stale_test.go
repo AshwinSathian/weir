@@ -168,6 +168,72 @@ func TestFollowersShareFlight5xx(t *testing.T) {
 	})
 }
 
+// FR-COA-6, FR-STO-6, FR-STO-11, T-8, D-R1: a 5xx shared with followers
+// carries nothing the leader's request alone was answered with. Set-Cookie
+// and hop-by-hop fields never reach a follower; under private or no-store
+// the body does not either. The creator keeps its full response.
+func TestFollowers5xxGetNoLeaderSession(t *testing.T) {
+	for _, tc := range []struct {
+		name, cc, wantBody string
+	}{
+		{"public error keeps its body", "", "down"},
+		{"private error drops its body", "private", ""},
+		{"no-store error drops its body", "no-store", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				o := testorigin.NewChecked(t, 64, 16)
+				gate := make(chan struct{})
+				o.Default(testorigin.Behavior{Status: http.StatusServiceUnavailable, Gate: gate, Body: []byte("down"),
+					Header: http.Header{"Cache-Control": {tc.cc}, "Set-Cookie": {"session=leader"},
+						"Connection": {"X-Hop"}, "X-Hop": {"1"}, "X-Kept": {"k"}}})
+				e := newEngine(t, cacheCfg)
+				defer closeEngine(t, e)
+				type result struct {
+					resp *weir.Response
+					body string
+				}
+				const n = 5
+				results := make(chan result, n)
+				for range n {
+					go func() {
+						resp, body := serve(t, e, getReq("/a"), o)
+						results <- result{resp, body}
+					}()
+				}
+				synctest.Wait()
+				close(gate)
+				followers := 0
+				for range n {
+					r := <-results
+					if r.resp.StatusCode != http.StatusServiceUnavailable {
+						t.Fatalf("status = %d, want 503", r.resp.StatusCode)
+					}
+					if !r.resp.Cache.Collapsed {
+						if r.resp.Header.Get("Set-Cookie") != "session=leader" || r.body != "down" {
+							t.Fatalf("creator lost its response: cookie %q body %q", r.resp.Header.Get("Set-Cookie"), r.body)
+						}
+						continue
+					}
+					followers++
+					if c := r.resp.Header.Get("Set-Cookie"); c != "" {
+						t.Fatalf("follower got Set-Cookie %q", c)
+					}
+					if r.resp.Header.Get("X-Hop") != "" || r.resp.Header.Get("X-Kept") != "k" {
+						t.Fatalf("follower header = %v, want X-Kept without the Connection-nominated X-Hop", r.resp.Header)
+					}
+					if r.body != tc.wantBody {
+						t.Fatalf("follower body = %q, want %q", r.body, tc.wantBody)
+					}
+				}
+				if followers != n-1 || o.Calls("/a") != 1 {
+					t.Fatalf("followers = %d, origin calls = %d; want %d and 1", followers, o.Calls("/a"), n-1)
+				}
+			})
+		})
+	}
+}
+
 // FR-CB-1..6, FR-STL-2, T6.6: 30 gateway failures in 2 s open the breaker;
 // while open no request reaches the origin, a stale-if-error entry is served
 // with detail=circuit-open and the rest get ErrCircuitOpen with a Retry-After

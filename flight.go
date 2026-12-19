@@ -52,7 +52,8 @@ type flightResult struct {
 	ci          CacheInfo    // for the creator's response
 	entry       *store.Entry // the storable entry followers share; nil when not shareable
 	vk          store.Key    // the variant key entry answers (Primary without Vary)
-	errHeader   http.Header  // a buffered 5xx's header, which followers copy (04 §6.6)
+	errHeader   http.Header  // a buffered 5xx's storable header, which followers copy (04 §6.6)
+	errPrivate  bool         // that 5xx was private or no-store: followers get no body (D-R1)
 	// fromStore: no fetch ran. The flight's creator found entry stored by
 	// the flight before it (storedMeanwhile), and every waiter serves it as
 	// a hit.
@@ -594,7 +595,7 @@ func (e *Engine) onFetchError(sp *fetchSpec, fr *flightResult, own bool) (*Respo
 		return e.respond(sp.c, fr), nil
 	}
 	r := &Response{StatusCode: fr.ci.FwdStatus, Header: maps.Clone(fr.errHeader), Body: http.NoBody}
-	if !sp.c.Head && len(fr.body) > 0 {
+	if !sp.c.Head && !fr.errPrivate && len(fr.body) > 0 {
 		r.Body = io.NopCloser(bytes.NewReader(fr.body))
 	}
 	return e.finish(r, CacheInfo{Fwd: sp.lk.fwd, FwdStatus: r.StatusCode, Collapsed: true}), nil
