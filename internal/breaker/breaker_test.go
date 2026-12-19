@@ -855,3 +855,34 @@ func TestBreakerBlocked(t *testing.T) {
 		}
 	})
 }
+
+// FR-CB-4, T-39: an origin that only receives requests with a body still
+// recovers. A plain caller may take the probe once probeYield of the period
+// has passed with none taken, and runs as an ordinary fetch during the ramp.
+func TestBreakerAllowPlainRecoversUploadOnlyOrigin(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cfg := testConfig()
+		b := tripped(t, cfg)
+		time.Sleep(cfg.OpenFor + time.Millisecond)
+		if _, err := b.AllowPlain(0); !errors.Is(err, ErrCircuitOpen) {
+			t.Fatalf("AllowPlain at the start of half-open = %v, want ErrCircuitOpen", err)
+		}
+		time.Sleep(min(probeYield, cfg.OpenFor/2))
+		p, err := b.AllowPlain(0)
+		if err != nil || p == (Probe{}) {
+			t.Fatalf("AllowPlain after the yield = %v, %v; want the probe", p, err)
+		}
+		if _, err := b.AllowPlain(0); !errors.Is(err, ErrCircuitOpen) {
+			t.Fatalf("second AllowPlain while the probe runs = %v, want ErrCircuitOpen", err)
+		}
+		b.Record(p, Success)
+		if b.State() == Open {
+			t.Fatal("probe success reopened the breaker")
+		}
+		if b.State() == HalfOpen {
+			if p, err := b.AllowPlain(0); err != nil || p != (Probe{}) {
+				t.Fatalf("AllowPlain during the ramp = %v, %v; want an ordinary fetch", p, err)
+			}
+		}
+	})
+}

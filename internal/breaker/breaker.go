@@ -209,10 +209,12 @@ func (b *Breaker) AllowFor(part uint64) (Probe, error) {
 	return p, err
 }
 
-// AllowPlain is AllowFor for a fetch that must never be a half-open probe:
-// one whose outcome depends on more than the origin, such as a request
-// with a body the client may stall (FR-CB-4, T-39). Wherever AllowFor would
-// hand out a probe it returns ErrCircuitOpen.
+// AllowPlain is AllowFor for a fetch whose outcome depends on more than the
+// origin, such as a request with a body the client may stall (FR-CB-4,
+// T-39). It does not take a half-open probe while another request could:
+// during the yield period at the start of the period, or while a probe runs.
+// After that it may, so an origin that only receives uploads recovers. Once
+// a probe of the period has succeeded it admits an ordinary fetch.
 func (b *Breaker) AllowPlain(part uint64) (Probe, error) {
 	p, _, err := b.allow(part, false, true)
 	return p, err
@@ -241,7 +243,14 @@ func (b *Breaker) allow(part uint64, wait, plain bool) (Probe, <-chan struct{}, 
 	switch {
 	case b.state == Closed:
 	case b.scoped && !has(b.scope[:b.nscope], part): // open for other partitions only
-	case plain:
+	case plain && b.state == HalfOpen && b.good:
+		// A probe of this period succeeded: the origin answers, so a plain
+		// fetch runs as an ordinary one, outside the probe count.
+	case plain && (b.state != HalfOpen || b.probes > 0 || now.Sub(b.halfSince) < min(probeYield, b.cfg.OpenFor/2)):
+		// T-39: a fetch the client can stall does not take the probe while
+		// any other request could. Once a period has gone by probeYield
+		// with no probe taken (an origin that only receives uploads), it
+		// may, or the breaker would never close for such an origin.
 		err = ErrCircuitOpen
 	case b.state == HalfOpen && b.yields(part) && now.Sub(b.halfSince) < min(probeYield, b.cfg.OpenFor/2):
 		err = ErrCircuitOpen
