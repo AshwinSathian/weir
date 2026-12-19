@@ -27,7 +27,11 @@ func TestParseRange(t *testing.T) {
 		{"start at the size is unsatisfiable", "bytes=10-", 10, 0, 0, RangeUnsatisfiable},
 		{"start past the size is unsatisfiable", "bytes=20-30", 10, 0, 0, RangeUnsatisfiable},
 		{"zero suffix is unsatisfiable", "bytes=-0", 10, 0, 0, RangeUnsatisfiable},
-		{"any range of an empty body is unsatisfiable", "bytes=0-", 0, 0, 0, RangeUnsatisfiable},
+		{"a byte range of an empty body is unsatisfiable", "bytes=0-", 0, 0, 0, RangeUnsatisfiable},
+		// RFC 9110 §14.1.2: a non-zero suffix-range is the one satisfiable
+		// form for a zero-length representation; the full (empty) 200 answers it.
+		{"non-zero suffix of an empty body serves the full response", "bytes=-5", 0, 0, 0, RangeNone},
+		{"zero suffix of an empty body is unsatisfiable", "bytes=-0", 0, 0, 0, RangeUnsatisfiable},
 		{"huge position saturates", "bytes=99999999999999999999-", 10, 0, 0, RangeUnsatisfiable},
 		{"huge end saturates", "bytes=0-99999999999999999999", 10, 0, 9, RangeOK},
 		{"absent", "", 10, 0, 0, RangeNone},

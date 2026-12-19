@@ -46,7 +46,7 @@ func ccDirectives(resp *weir.Response) map[string]bool {
 	return m
 }
 
-// E1, E7, T-36: a created assignment adds Set-Cookie to that client's
+// E1, E7, T-36, T-48: a created assignment adds Set-Cookie to that client's
 // response only. A request carrying the cookie gets none, and a hit for a new
 // visitor gets that visitor's own cookie, never the first one's.
 func TestSetCookiePerClientOnly(t *testing.T) {
@@ -142,8 +142,13 @@ func TestSetCookieNeverStored(t *testing.T) {
 func TestDownstreamRewrittenPrivate(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		o := headerOrigin(t, http.Header{
-			"Cache-Control":     {"Public, max-age=60", `S-MaxAge=120, stale-while-revalidate=5`},
-			"Cdn-Cache-Control": {"max-age=300"},
+			"Cache-Control":                {"Public, max-age=60", `S-MaxAge=120, stale-while-revalidate=5`},
+			"Cdn-Cache-Control":            {"max-age=300"},
+			"Cloudflare-Cdn-Cache-Control": {"max-age=300"},
+			"Surrogate-Control":            {"max-age=3600"},
+			"X-Accel-Expires":              {"3600"},
+			"Weir-Cache-Control":           {"max-age=300"},
+			"Expires":                      {time.Now().Add(time.Hour).UTC().Format(http.TimeFormat)},
 		})
 		e := newEngine(t, expConfig())
 		defer closeEngine(t, e)
@@ -154,8 +159,12 @@ func TestDownstreamRewrittenPrivate(t *testing.T) {
 			if !d["private"] || d["public"] || d["s-maxage=120"] || !d["max-age=60"] || !d["stale-while-revalidate=5"] {
 				t.Fatalf("%s: Cache-Control = %q", name, resp.Header["Cache-Control"])
 			}
-			if _, ok := resp.Header["Cdn-Cache-Control"]; ok {
-				t.Fatalf("%s: CDN-Cache-Control survived", name)
+			// SEC-4 of the v1.2 review: every field a cache in front of Weir
+			// may read instead of Cache-Control goes too.
+			for _, f := range []string{"Cdn-Cache-Control", "Cloudflare-Cdn-Cache-Control", "Surrogate-Control", "Weir-Cache-Control", "X-Accel-Expires", "Expires"} {
+				if _, ok := resp.Header[f]; ok {
+					t.Fatalf("%s: %s survived", name, f)
+				}
 			}
 			if i == 0 && resp.Cache.Hit {
 				t.Fatal("first request was a hit")

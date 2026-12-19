@@ -25,9 +25,12 @@ case "${1:-}" in
     grep -hE '^### \[[ x~]\] ' $files | sed -E 's/^### //' ;;
   done)
     [ -n "${2:-}" ] || { echo "usage: card.sh done <ID>"; exit 1; }
-    f=$(grep -lE "^### \[ \] $2 " $files || true)
+    # The ID is compared as a string, never used as a pattern: "M1-0." must
+    # not match M1-04, and a "/" or "&" must not rewrite the heading.
+    open_card='$1 == "###" && $2 == "[" && $3 == "]" && $4 == id'
+    f=$(awk -v id="$2" "$open_card { print FILENAME; exit }" $files)
     [ -n "$f" ] || { echo "open card $2 not found"; exit 1; }
-    sed -i.bak -E "s/^### \[ \] $2 /### [x] $2 /" "$f" && rm -f "$f.bak"
+    awk -v id="$2" "$open_card { sub(/^### \\[ \\]/, \"### [x]\") } { print }" "$f" >"$f.tmp" && mv "$f.tmp" "$f"
     echo "marked $2 done in $f" ;;
   "" ) echo "usage: card.sh <ID> | next | list | done <ID>"; exit 1 ;;
   *)

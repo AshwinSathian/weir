@@ -38,9 +38,12 @@ type fetchResult struct {
 	// unbuffered: a fetch-and-store that ran behind an over-size marker, so
 	// resp.Body streams the response and nothing is stored (FR-STO-12).
 	unbuffered bool
-	reqTime    time.Time
-	respTime   time.Time // when the buffered body ended, or the headers arrived
-	err        error
+	// refused: the headers alone refused storage (fetchOpts.streamRefused),
+	// so resp.Body streams the response and nothing is stored.
+	refused  *storeDecision
+	reqTime  time.Time
+	respTime time.Time // when the buffered body ended, or the headers arrived
+	err      error
 	// bgDropped: a background fetch found no limiter slot, or a warm
 	// fetch's caller left. Foreground requests that joined its flight fetch
 	// again rather than fail (04 §6.8).
@@ -54,6 +57,9 @@ type fetchOpts struct {
 	// behind it (FR-CB-4). False when the caller has a stale response to
 	// serve.
 	patient bool
+	// streamRefused: behind a hit-for-miss marker, stream a response whose
+	// headers already refuse storage instead of reading it whole (PERF-2).
+	streamRefused bool
 }
 
 // fetch is the only caller of Origin.Fetch (P3, 04 §6.7). It forwards
@@ -80,11 +86,13 @@ type fetchOpts struct {
 // fetch releases it like its own.
 func (e *Engine) fetch(ctx context.Context, c *keys.Classified, origin Origin, class limiter.Class, fo fetchOpts, prior *store.Entry, held *limiter.Permit) fetchResult {
 	buffered := fo.buffered
+	if held != nil {
+		// CON-15: a panic before the slot is in use (an Observer called by
+		// a breaker transition) must not leak it. Release is idempotent.
+		defer held.Release()
+	}
 	probe, err := e.breakerAdmit(ctx, c, class, fo.patient && held == nil)
 	if err != nil {
-		if held != nil {
-			held.Release()
-		}
 		if !errors.Is(err, breaker.ErrCircuitOpen) {
 			return fetchResult{err: err} // the caller left while waiting
 		}
@@ -204,6 +212,14 @@ func (e *Engine) fetch(ctx context.Context, c *keys.Classified, origin Origin, c
 	// FR-FWD-7: strip once here, on the single origin path (P3), so no
 	// adapter or stored entry sees the origin connection's fields.
 	keys.DropHopByHop(resp.Header, resp.Header["Connection"])
+	if buffered && fo.streamRefused && !res.notMod && !serverError(resp.StatusCode) {
+		// FR-STO-12, PERF-2: the body can only add a size refusal, so when
+		// the headers already refuse storage reading it first gains nothing.
+		// A 5xx stays buffered: it is an error condition (01 §7.2).
+		if d := storability(&e.cfg, c, res.received(), nil, time.Now()); !d.ok {
+			buffered, res.refused = false, &d
+		}
+	}
 	if !buffered || res.notMod || isEventStream(res.received().Header, e.cfg.Storable.StreamTypes) {
 		record(outcome(resp))
 	}
@@ -219,7 +235,7 @@ func (e *Engine) fetch(ctx context.Context, c *keys.Classified, origin Origin, c
 		res.respTime = time.Now()
 		stampDate(resp.Header, res.respTime)
 		res.stream = buffered
-		res.unbuffered = !buffered
+		res.unbuffered = !buffered && res.refused == nil
 		if resp.Body == http.NoBody {
 			cancel() // nothing left to bound; keeps NoBody visible to adapters
 		} else {
@@ -325,6 +341,11 @@ func fetchReason(class limiter.Class, pass bool) string {
 // cap a flood of distinct keys during a slow probe would park a flight each.
 // One past the cap is refused at once, as every request was before v1.1.
 func (e *Engine) breakerAdmit(ctx context.Context, c *keys.Classified, class limiter.Class, patient bool) (breaker.Probe, error) {
+	if c.HasBody {
+		// FR-CB-4, T-39: a client can stall its body, so the fetch is never
+		// a verdict on the origin and must not hold a half-open probe.
+		return e.cb.AllowPlain(c.PartitionH)
+	}
 	if class != limiter.Foreground || !patient {
 		probe, err := e.cb.AllowFor(c.PartitionH)
 		// Only a client's fetch may be the first probe of a half-open
@@ -497,7 +518,15 @@ func readBounded(r io.Reader, n int64) (b []byte, err error) {
 			b, err = nil, fmt.Errorf("origin body panic: %v", p)
 		}
 	}()
-	return io.ReadAll(io.LimitReader(r, n))
+	b, err = io.ReadAll(io.LimitReader(r, n))
+	// NFR-3: io.ReadAll grows its buffer and leaves up to half of it spare
+	// (512 bytes for any body under 512). A stored body keeps its whole
+	// array alive, so copy it to its exact size when the spare part is more
+	// than an eighth.
+	if cap(b)-len(b) > len(b)/8 {
+		b = bytes.Clone(b)
+	}
+	return b, err
 }
 
 func closeBody(r *Response) {

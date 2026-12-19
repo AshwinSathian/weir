@@ -1,17 +1,40 @@
 package weir
 
 import (
+	"fmt"
+	"log/slog"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
 // Observer receives engine events (04 §9). Observe is called synchronously on
 // the request path, so implementations must be fast, must not block, must not
-// panic and must be safe for concurrent use. The engine does not recover an
-// Observer panic: it ends the request or flight it ran in, and the origin
-// response that call held is closed only when the garbage collector finalizes
-// its connection.
+// panic and must be safe for concurrent use. The engine recovers an Observer
+// panic: the event is dropped, the first panic is logged at error level
+// through Config.Logger, and the request, the flight and the breaker carry on
+// as if the event had been delivered. A panic is never reported as an origin
+// failure.
 type Observer interface{ Observe(Event) }
+
+// guardedObserver recovers a panic in the caller's Observer (D-R9). Before,
+// a panic on EvFetchEnd ran inside the flight's recover and became an origin
+// error: a 502, a breaker failure and a negative entry caused by the caller's
+// metrics code.
+type guardedObserver struct {
+	obs    Observer
+	log    *slog.Logger
+	logged atomic.Bool
+}
+
+func (g *guardedObserver) Observe(ev Event) {
+	defer func() {
+		if r := recover(); r != nil && g.logged.CompareAndSwap(false, true) {
+			g.log.Error("weir: Observer panicked; event dropped (logged once)", "kind", ev.Kind.String(), "panic", fmt.Sprint(r))
+		}
+	}()
+	g.obs.Observe(ev)
+}
 
 // Event is one engine event. Reason uses a fixed vocabulary per Kind and
 // never contains request data.

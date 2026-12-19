@@ -145,7 +145,7 @@ func TestByteAccountingBound(t *testing.T) {
 	const maxBytes = 256 << 10
 	s := newStore(t, Config{MaxBytes: maxBytes, Shards: 4})
 	ctx := t.Context()
-	r := rand.New(rand.NewPCG(1, 2))     //nolint:gosec // reproducible workload, not security
+	r := rand.New(rand.NewPCG(1, 2))
 	last := map[store.Key]*store.Entry{} // S-4: a hit returns the latest Set, never an older one
 	for i := range 50_000 {
 		k := numKey(r.Uint64N(2000))
@@ -294,7 +294,7 @@ func TestConcurrentEvictionInvariants(t *testing.T) {
 	var wg sync.WaitGroup
 	for g := range 16 {
 		wg.Go(func() {
-			r := rand.New(rand.NewPCG(uint64(g), 7)) //nolint:gosec // reproducible workload, not security
+			r := rand.New(rand.NewPCG(uint64(g), 7))
 			for range 5000 {
 				k := numKey(r.Uint64N(3000))
 				switch r.IntN(8) {

@@ -28,7 +28,7 @@ See [docs/00-design-doc.md](docs/00-design-doc.md) §2 and §5. The build is a s
 
 ## Architecture
 
-See [docs/02-architecture.md](docs/02-architecture.md) (packages, ADRs), [docs/03-hld.md](docs/03-hld.md) (flows), [docs/04-lld.md](docs/04-lld.md) (types and algorithms). All file paths below are to be created.
+See [docs/02-architecture.md](docs/02-architecture.md) (packages, ADRs), [docs/03-hld.md](docs/03-hld.md) (flows), [docs/04-lld.md](docs/04-lld.md) (types and algorithms). The file paths below were the plan when it was written; the repository now has them, and docs/02 §3 is the current layout.
 
 ## Alternatives considered
 

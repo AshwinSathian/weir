@@ -224,18 +224,16 @@ func FuzzValidateRequest(f *testing.F) {
 		r := &Request{Method: method, Scheme: scheme, Host: host, Path: path, RawQuery: query,
 			Header: http.Header{"Connection": {conn}, "Upgrade": {upgrade}}}
 		h, err := Validate(r, &testCfg)
-		// FR-UPG-1, T-44: an upgrade is never missed and never invented; a
-		// lone h2c token is the one Upgrade value served normally.
-		var toks []string
+		// FR-UPG-1, T-44: an upgrade is never missed and never invented; only
+		// a websocket token in Upgrade makes one.
+		ws := false
 		for tok := range strings.SplitSeq(upgrade, ",") {
-			if tok = strings.Trim(tok, " \t"); tok != "" {
-				toks = append(toks, tok)
-			}
+			name, _, _ := strings.Cut(strings.Trim(tok, " \t"), "/")
+			ws = ws || strings.EqualFold(name, "websocket")
 		}
-		h2cOnly := len(toks) == 1 && strings.EqualFold(toks[0], "h2c")
 		wantUp := method == http.MethodConnect
 		for opt := range strings.SplitSeq(conn, ",") {
-			wantUp = wantUp || !h2cOnly && strings.EqualFold(strings.Trim(opt, " \t"), "upgrade")
+			wantUp = wantUp || ws && strings.EqualFold(strings.Trim(opt, " \t"), "upgrade")
 		}
 		if errors.Is(err, ErrUpgrade) != wantUp {
 			t.Fatalf("method %q Connection %q: upgrade = %v, want %v", method, conn, !wantUp, wantUp)
@@ -327,10 +325,11 @@ func TestFragmentInTargetRejected(t *testing.T) {
 	}
 }
 
-func TestH2CUpgradeServedNormally(t *testing.T) {
-	// FR-UPG-1: RFC 9110 §7.8 lets a server ignore Upgrade. An Upgrade whose
-	// only token is h2c is served like a plain request; any other token
-	// alongside it still routes around the engine (T-44).
+func TestOnlyWebSocketUpgrades(t *testing.T) {
+	// FR-UPG-1, T-44: RFC 9110 §7.8 lets a server ignore Upgrade. Only a
+	// websocket token routes around the engine; any other value is served
+	// like a plain request, so an invented Upgrade cannot skip the cache,
+	// limiter and breaker (SEC-2 of the v1.2.0 review).
 	tests := []struct {
 		name    string
 		upgrade []string
@@ -340,10 +339,13 @@ func TestH2CUpgradeServedNormally(t *testing.T) {
 		{"h2c any case with OWS", []string{" H2C "}, false},
 		{"h2c and websocket", []string{"h2c, websocket"}, true},
 		{"h2c across two lines with websocket", []string{"h2c", "websocket"}, true},
-		{"h2c twice", []string{"h2c, h2c"}, true},
-		{"h2c with version", []string{"h2c/1"}, true},
-		{"empty Upgrade value", []string{""}, true},
+		{"h2c twice", []string{"h2c, h2c"}, false},
+		{"h2c with version", []string{"h2c/1"}, false},
+		{"empty Upgrade value", []string{""}, false},
 		{"websocket", []string{"websocket"}, true},
+		{"websocket any case with version", []string{" WebSocket/13 "}, true},
+		{"invented protocol", []string{"nonsense"}, false},
+		{"TLS upgrade", []string{"TLS/1.0"}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

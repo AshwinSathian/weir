@@ -1,5 +1,12 @@
 version: "2"
 
+# Lint the tagged files too: integration tests for remote stores and the
+# load scenarios would otherwise never be linted.
+run:
+  build-tags:
+    - integration
+    - load
+
 linters:
   default: standard
   enable:
@@ -11,11 +18,16 @@ linters:
     - misspell
     - nilerr
     - noctx
+    - nolintlint
     - prealloc
     - revive
     - unconvert
     - unparam
     - usestdlibvars
+  settings:
+    nolintlint:
+      require-explanation: true
+      require-specific: true
   exclusions:
     presets:
       - std-error-handling

@@ -33,3 +33,6 @@ coverage.*
 /.wrangler/
 /site/next-env.d.ts
 /site/*.tsbuildinfo
+
+# agent worktrees
+.claude/worktrees/

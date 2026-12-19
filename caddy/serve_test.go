@@ -3,6 +3,7 @@ package weircaddy
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -271,6 +272,13 @@ func TestForwardedForWarning(t *testing.T) {
 			}
 		})
 	}
+	t.Run("a second weir after this one warns", func(t *testing.T) {
+		// ADP-14: nested engines double cache, limiter and breaker.
+		got := chainWarnings([]caddyhttp.MiddlewareHandler{self, &Handler{Name: "y"}}, self)
+		if len(got) != 1 || !strings.Contains(got[0], `"y"`) {
+			t.Fatalf("warnings = %q, want one naming the inner weir", got)
+		}
+	})
 	t.Run("handlers before weir are ignored", func(t *testing.T) {
 		got := chainWarnings([]caddyhttp.MiddlewareHandler{proxyWith(nil), self}, self)
 		if len(got) != 0 {
@@ -393,6 +401,12 @@ func TestNextErrors4xxIsResponse(t *testing.T) {
 	next := caddyhttp.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
 		if strings.HasPrefix(r.URL.Path, "/missing") {
 			w.Header().Set("Allow", "GET, HEAD")
+			// ADP-14: hop-by-hop fields describe next's connection, not the
+			// handle_errors page.
+			w.Header().Set("Connection", "close, X-Hop")
+			w.Header().Set("X-Hop", "1")
+			w.Header().Set("Keep-Alive", "timeout=5")
+			w.Header().Set("Trailer", "X-Sum")
 			return caddyhttp.Error(http.StatusNotFound, errors.New("file does not exist"))
 		}
 		w.Header().Set("Cache-Control", "max-age=60")
@@ -413,6 +427,11 @@ func TestNextErrors4xxIsResponse(t *testing.T) {
 		if w.Header().Get("Allow") != "GET, HEAD" || w.Header().Get("Cache-Control") != "" {
 			t.Fatalf("missing%d: header %v, want next's Allow and no Cache-Control", i, w.Header())
 		}
+		for _, name := range []string{"Connection", "X-Hop", "Keep-Alive", "Trailer"} {
+			if v, ok := w.Header()[name]; ok {
+				t.Fatalf("missing%d: hop-by-hop %s %q copied", i, name, v)
+			}
+		}
 	}
 	w := httptest.NewRecorder()
 	r := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "http://example.com/exists", nil)
@@ -432,7 +451,9 @@ func TestNextErrorTextIsHidden(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			var buf bytes.Buffer
-			log := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			// ADP-8: the cause is logged at the default level (Info), not
+			// only at Debug.
+			log := slog.New(slog.NewTextHandler(&buf, nil))
 			next := caddyhttp.HandlerFunc(func(http.ResponseWriter, *http.Request) error { return boom })
 			fwd := &weir.Request{Method: http.MethodGet, Scheme: "http", Host: "example.com", Path: "/a", Header: http.Header{}}
 			_, err := newNextOrigin(next, base, log, false).Fetch(context.Background(), fwd)
@@ -499,10 +520,15 @@ func TestRewriteBeforeWeirIsHonored(t *testing.T) {
 	}
 }
 
-// NFR-2 / 08 §4: a gone client is not an error route.
+// NFR-2 / 08 §4: a gone client is not an error route, and the access log
+// sees 499 rather than the 200 net/http would send (ADP-13).
 func TestServeErrorClientGone(t *testing.T) {
-	if err := serveError(httptest.NewRecorder(), context.Canceled); err != nil {
+	w := httptest.NewRecorder()
+	if err := serveError(w, context.Canceled); err != nil {
 		t.Fatalf("err = %v", err)
+	}
+	if w.Code != 499 || w.Body.Len() != 0 {
+		t.Fatalf("status %d body %q, want a bare 499", w.Code, w.Body)
 	}
 }
 
@@ -665,5 +691,97 @@ func TestForwardedReplacerLeavesClientAlone(t *testing.T) {
 	}
 	if vars["start_time"] != started || len(vars) != 2 {
 		t.Fatalf("the client's variable table was written: %v", vars)
+	}
+}
+
+// D-R7 (ADP-2 of the v1.2.0 review): next breaking after it sent part of a
+// pass-through body ends the client's response with http.ErrAbortHandler,
+// as Caddy's own reverse_proxy does, instead of a clean end that a browser
+// or downstream cache would take as the whole response.
+func TestTruncatedStreamAborts(t *testing.T) {
+	h, _ := loadServe(t, "")
+	next := caddyhttp.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) error {
+		_, _ = w.Write(make([]byte, 64<<10))
+		w.(http.Flusher).Flush()
+		return errors.New("upstream reset")
+	})
+	r := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "http://example.com/report", strings.NewReader("x"))
+	w := httptest.NewRecorder()
+	var got any
+	func() {
+		defer func() { got = recover() }()
+		_ = h.ServeHTTP(w, r, next)
+	}()
+	if e, ok := got.(error); !ok || !errors.Is(e, http.ErrAbortHandler) {
+		t.Fatalf("recovered %v after %d bytes with status %d, want http.ErrAbortHandler", got, w.Body.Len(), w.Code)
+	}
+}
+
+// ADP-1 of the v1.2.0 review: every fetch gets its own copy of Caddy's
+// route-group table. Shared, the first fetch of a request (the pass-through
+// half of a Range miss) claims a handle block's group, and the background
+// fill that follows skips that block and falls through to another handler,
+// whose answer would be stored under the URL.
+func TestNextOriginCopiesRouteGroups(t *testing.T) {
+	raw := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "http://example.com/assets/big", nil)
+	base := caddyhttp.PrepareRequest(raw, caddy.NewReplacer(), httptest.NewRecorder(), &caddyhttp.Server{})
+	if _, ok := base.Context().Value(routeGroupCtxKey).(map[string]struct{}); !ok {
+		t.Fatal("PrepareRequest set no table under routeGroupCtxKey; Caddy renamed the key")
+	}
+	// next behaves like Caddy's wrapRoute for one grouped handle block
+	// followed by a fallback handler.
+	next := caddyhttp.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
+		groups := r.Context().Value(routeGroupCtxKey).(map[string]struct{})
+		if _, claimed := groups["handle"]; claimed {
+			_, err := io.WriteString(w, "fallback")
+			return err
+		}
+		groups["handle"] = struct{}{}
+		_, err := io.WriteString(w, "assets")
+		return err
+	})
+	o := newNextOrigin(next, base, nil, false)
+	for i := range 2 {
+		fwd := &weir.Request{Method: http.MethodGet, Scheme: "http", Host: "example.com", Path: "/assets/big", Header: http.Header{}}
+		resp, err := o.Fetch(context.Background(), fwd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if string(b) != "assets" {
+			t.Fatalf("fetch %d reached %q, want the handle block", i, b)
+		}
+	}
+}
+
+// ADP-9 of the v1.2.0 review: a request passed through keeps the client's
+// TLS state behind weir (mTLS identity, {http.request.tls.*}); a cacheable
+// fetch, whose response is shared, gets the empty state (INV-1).
+func TestNextOriginTLSOnPassThrough(t *testing.T) {
+	base := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "https://example.com/a", strings.NewReader("x"))
+	base.TLS = &tls.ConnectionState{ServerName: "client.example"}
+	var got string
+	next := caddyhttp.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) error {
+		got = ""
+		if r.TLS != nil {
+			got = r.TLS.ServerName
+		}
+		return nil
+	})
+	o := newNextOrigin(next, base, nil, false)
+	for _, tc := range []struct {
+		pass bool
+		want string
+	}{{true, "client.example"}, {false, ""}} {
+		fwd := &weir.Request{Method: http.MethodPost, Scheme: "https", Host: "example.com", Path: "/a", PassThrough: tc.pass, Header: http.Header{}}
+		resp, err := o.Fetch(context.Background(), fwd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if got != tc.want {
+			t.Errorf("PassThrough %v: TLS server name %q, want %q", tc.pass, got, tc.want)
+		}
 	}
 }

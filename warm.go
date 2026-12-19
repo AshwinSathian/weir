@@ -30,6 +30,14 @@ func (e *Engine) Warm(ctx context.Context, reqs iter.Seq[*Request], origin Origi
 	if e.closed.Load() {
 		return WarmStats{}, ErrClosed
 	}
+	switch {
+	case ctx == nil:
+		return WarmStats{}, &RequestError{Reason: "nil-context"}
+	case reqs == nil:
+		return WarmStats{}, &RequestError{Reason: "nil-requests"}
+	case origin == nil:
+		return WarmStats{}, &RequestError{Reason: "nil-origin"}
+	}
 	// Workers are engine goroutines (04 §12): Close cancels them through
 	// bgCtx after its grace period, and a caller leaving cancels them too.
 	wctx, cancel := context.WithCancel(ctx)
@@ -49,6 +57,7 @@ func (e *Engine) Warm(ctx context.Context, reqs iter.Seq[*Request], origin Origi
 		wg.Add(1)
 		started := e.goBackground(func(bg context.Context) {
 			defer wg.Done()
+			defer e.recoverBackground("warm")
 			defer context.AfterFunc(bg, cancel)()
 			var st WarmStats
 			defer func() {
@@ -146,6 +155,10 @@ func (e *Engine) warmOne(ctx context.Context, req *Request, origin Origin, st *W
 			}
 			return
 		}
+		// CON-15: a panic below (a store, an Observer) must not leak the
+		// slot. The flight's fetch releases it first; a second Release is a
+		// no-op, and warmLead returns only after the flight is done.
+		defer permit.Release()
 		// Look again: live traffic may have stored the key while this
 		// request waited (T6.4 cold starts overlap it).
 		sp := e.warmSpec(ctx, &c)

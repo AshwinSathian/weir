@@ -125,7 +125,7 @@ func TestErrorProbeCatchesEmptySuccessForWaiters(t *testing.T) {
 			<-wait // then 200 with nothing in it
 			return
 		}
-		resp, err := http.Get(origin.URL + r.RequestURI) //nolint:noctx,gosec // a test stand-in
+		resp, err := http.Get(origin.URL + r.RequestURI) //nolint:noctx // a test stand-in
 		if err == nil {
 			b, _ := io.ReadAll(resp.Body)
 			_ = resp.Body.Close()

@@ -166,3 +166,12 @@ Entry template for new sessions:
 - Deviations: speed pillar latency not published (drift gate, see STATUS); docs/07 §12 and the release-gate workflow run the 100 race runs in processes of two.
 - Follow-ups: Dependabot #137 and #138; pkg.go.dev pages for v1.2.0 requested; site deploy after the results pull request.
 - Context: same long session as the launch preparation.
+
+## 2026-12-19 · R3-00 to R3-33 · done
+- Branch / PR: review/v1.3 (nine worktree branches `review/v1.3-a` to `-i` merged into it) / open; dependency fix chore/deps-vuln / #173 merged
+- Done: adversarial review of v1.2.0 by eight reviewers; 34 cards fixing the confirmed findings (5xx fan-out leak, durable invalidation, upgrade bypass, truncated-stream abort, Caddy route groups, breaker and limiter fairness, shared-stream memory, store accounting and Valkey checks, config bounds, path-tag purge, enforcement tests, CI signal, docs, admin handler, alert rules and dashboard). Nightly govulncheck green again (#173).
+- Tests: a regression test per finding, each failing before its fix; 9 surviving mutants killed; model-based purge and privacy test; `make check` on the merged branch.
+- Deviations: one branch and one pull request for all cards, implemented in parallel worktrees, at Ashwin's request; D-R3 and D-R11 changed in implementation (card file). Requirement changes made without asking first, under the owner's blanket instruction: FR-COA-4 follower bound, FR-STF-2, FR-STL-1, breaker scope.
+- Follow-ups: card file "Outcome" and "Not in v1.3.0"; CODEOWNERS needs the ruleset to require code-owner review; SECURITY.md targets and the published p99 figure need the owner's confirmation.
+- Context: one long orchestrating session; cards done by subagents.
+

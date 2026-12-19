@@ -22,7 +22,7 @@ type snapFile struct {
 
 func newSnapFile() *snapFile {
 	b := append([]byte(snapMagic), snapVersion)
-	return &snapFile{b: binary.BigEndian.AppendUint64(b, uint64(time.Now().UnixNano()))} //nolint:gosec // bit pattern
+	return &snapFile{b: binary.BigEndian.AppendUint64(b, uint64(time.Now().UnixNano()))}
 }
 
 func frame(kind byte, payload []byte) []byte {
@@ -42,7 +42,7 @@ func (f *snapFile) entry(t *testing.T, k store.Key, e *store.Entry) {
 }
 
 func (f *snapFile) epoch(tag store.Tag, at time.Time) {
-	f.b = append(f.b, frame(snapKindEpoch, binary.BigEndian.AppendUint64(tag[:], uint64(at.UnixNano())))...) //nolint:gosec // bit pattern
+	f.b = append(f.b, frame(snapKindEpoch, binary.BigEndian.AppendUint64(tag[:], uint64(at.UnixNano())))...)
 	f.count++
 }
 
@@ -240,8 +240,8 @@ func TestSnapshotLoadRespectsMaxBytes(t *testing.T) {
 	}
 	f.write(t, path)
 
-	s := loadFrom(t, path, Config{MaxBytes: 8 << 10, Shards: 1})
-	if s.Bytes() > 8<<10 {
+	s := loadFrom(t, path, Config{MaxBytes: 32 << 10, Shards: 1})
+	if s.Bytes() > 32<<10 {
 		t.Errorf("Bytes = %d, above MaxBytes", s.Bytes())
 	}
 	if l := s.snapLoad; l.loaded == 0 || l.loaded == n || l.loaded+l.dropped != n {
@@ -272,6 +272,12 @@ func FuzzSnapshotLoad(f *testing.F) {
 	f.Add(append(bytes.Clone(good.b), frame(snapKindTrailer, binary.BigEndian.AppendUint64(nil, 1))...))
 	f.Add([]byte(snapMagic))
 	f.Add([]byte{})
+	// STO-15: an entry record over the loading store's MaxObjectBytes, then
+	// a small one.
+	over := newSnapFile()
+	over.b = append(over.b, frame(snapKindEntry, make([]byte, 200<<10))...)
+	over.b = append(over.b, frame(snapKindEntry, make([]byte, 40))...)
+	f.Add(append(bytes.Clone(over.b), frame(snapKindTrailer, binary.BigEndian.AppendUint64(nil, 2))...))
 	// FR-SNP-5: a file marked as written with SnapshotKeepFreshness, and one
 	// whose mark has the wrong payload.
 	kept := newSnapFile()
@@ -413,5 +419,69 @@ func TestSnapshotRemoveFailureFailsClosed(t *testing.T) {
 	s := loadFrom(t, path, Config{})
 	if !globalHard(t, s, time.Now().Add(-time.Hour)) {
 		t.Error("no global hard epoch after a failed remove")
+	}
+}
+
+// STO-15, FR-SNP-2: one record larger than this store's MaxObjectBytes (the
+// limit was lowered since the write) is passed over; the records around it
+// load and nothing counts as lost, so the load is not a cold start.
+func TestSnapshotLoadSkipsOversizeRecord(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "weir.snap")
+	cfg := Config{MaxBytes: 1 << 20, Shards: 1}
+	probe, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	big := int(probe.MaxObjectBytes()) * 2
+	_ = probe.Close()
+	f := newSnapFile()
+	f.entry(t, numKey(1), liveEntry("before"))
+	f.entry(t, numKey(2), liveEntry(string(make([]byte, big))))
+	f.entry(t, numKey(3), liveEntry("after"))
+	f.write(t, path)
+
+	s := loadFrom(t, path, cfg)
+	for _, n := range []uint64{1, 3} {
+		if _, err := s.Get(context.Background(), numKey(n)); err != nil {
+			t.Errorf("record %d around the oversize one was not loaded: %v", n, err)
+		}
+	}
+	if got := s.SnapshotLoad(); got != (SnapshotLoad{Loaded: 2, Dropped: 1}) {
+		t.Errorf("SnapshotLoad = %+v, want 2 loaded, 1 dropped, nothing lost", got)
+	}
+}
+
+// STO-15: an oversize record whose CRC does not match may have been an
+// epoch, so the load fails closed as for any damaged record.
+func TestSnapshotLoadOversizeDamagedRecordIsLost(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "weir.snap")
+	cfg := Config{MaxBytes: 1 << 20, Shards: 1}
+	f := newSnapFile()
+	f.entry(t, numKey(1), liveEntry(string(make([]byte, 400<<10))))
+	f.b[len(f.b)-1] ^= 0xff // break its CRC
+	f.entry(t, numKey(3), liveEntry("after"))
+	f.write(t, path)
+	s := loadFrom(t, path, cfg)
+	if got := s.SnapshotLoad(); !got.Lost || got.Loaded != 1 {
+		t.Errorf("SnapshotLoad = %+v, want the later record loaded and the load marked lost", got)
+	}
+}
+
+// STO-5, T-33: a hard epoch written by a clock that ran ahead (or read after
+// the clock was set back) is cut to now, so it does not purge every entry
+// stored over the next hour.
+func TestSnapshotLoadClampsFutureEpoch(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "weir.snap")
+	var tg store.Tag
+	copy(tg[:], "future-epoch")
+	f := newSnapFile()
+	f.epoch(tg, time.Now().Add(time.Hour))
+	f.write(t, path)
+	s := loadFrom(t, path, Config{})
+	if ep, ok, err := s.NewestEpoch(context.Background(), []store.Tag{tg}, time.Now().Add(time.Minute)); err != nil || ok {
+		t.Errorf("NewestEpoch a minute from now = %+v, %v, %v; want none", ep, ok, err)
+	}
+	if _, ok, _ := s.NewestEpoch(context.Background(), []store.Tag{tg}, time.Now().Add(-time.Minute)); !ok {
+		t.Error("the clamped epoch was lost")
 	}
 }

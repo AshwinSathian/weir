@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -39,16 +40,21 @@ type TransportOrigin struct {
 	// after XForwarded.
 	Rewrite func(*http.Request)
 	// XForwarded says what happens, on a request that is passed through, to
-	// the fields that name a client to the origin: Forwarded, X-Real-Ip and
-	// everything that starts with X-Forwarded-. The zero value removes them,
+	// the fields that name a client to the origin: Forwarded, X-Real-Ip,
+	// everything that starts with X-Forwarded-, the client-address fields of
+	// common CDNs and load balancers (True-Client-Ip, Cf-Connecting-Ip,
+	// Fastly-Client-Ip, X-Client-Ip, X-Cluster-Client-Ip,
+	// X-Original-Forwarded-For), and each of these spelled with '_' for '-',
+	// which CGI, WSGI and PHP origins read as the same field. The zero value
+	// removes them,
 	// because there they are whatever the client wrote. A cacheable fetch is
 	// never touched: it carries such a field only when Forward.Allow or
 	// Key.Headers names it, which is the operator's decision.
 	XForwarded XForwardedMode
 }
 
-// XForwardedMode selects how TransportOrigin treats the Forwarded, X-Real-Ip
-// and X-Forwarded-* fields of a request that is passed through
+// XForwardedMode selects how TransportOrigin treats the fields that name a
+// client (TransportOrigin.XForwarded) on a request that is passed through
 // (weir.Request.PassThrough).
 type XForwardedMode uint8
 
@@ -71,7 +77,7 @@ func forwarded(h http.Header, req *weir.Request, mode XForwardedMode) {
 		return // INV-1: a cacheable fetch goes out exactly as the engine built it
 	}
 	for name := range h {
-		if name == "Forwarded" || name == "X-Real-Ip" || strings.HasPrefix(name, "X-Forwarded-") {
+		if namesClient(name) {
 			delete(h, name)
 		}
 	}
@@ -80,6 +86,22 @@ func forwarded(h http.Header, req *weir.Request, mode XForwardedMode) {
 		h["X-Forwarded-Proto"] = []string{req.Scheme}
 		h["X-Forwarded-Host"] = []string{req.Host}
 	}
+}
+
+// clientFields are the fields, lowercased, besides Forwarded, X-Real-Ip and
+// X-Forwarded-*, that origins and frameworks commonly trust for the client
+// address.
+var clientFields = []string{
+	"true-client-ip", "cf-connecting-ip", "fastly-client-ip", "x-client-ip",
+	"x-cluster-client-ip", "x-original-forwarded-for",
+}
+
+// namesClient reports whether the field name names a client to the origin.
+// T-4 (SEC-5 of the v1.2.0 review): '_' counts as '-', since CGI-style
+// origins map both to HTTP_X_FORWARDED_FOR.
+func namesClient(name string) bool {
+	n := strings.ToLower(strings.ReplaceAll(name, "_", "-"))
+	return n == "forwarded" || n == "x-real-ip" || strings.HasPrefix(n, "x-forwarded-") || slices.Contains(clientFields, n)
 }
 
 // trailerBody is a transport response body that can report the response's
@@ -93,6 +115,10 @@ type trailerBody struct {
 
 // Trailer returns the trailers received so far; complete after io.EOF.
 func (b trailerBody) Trailer() http.Header { return b.res.Trailer }
+
+// idleConnsPerHost matches the limiter's default MaxConcurrent, the most
+// fetches one engine runs against its origin at once.
+const idleConnsPerHost = 64
 
 var defaultTransport = sync.OnceValue(func() http.RoundTripper {
 	return newTransport(http.DefaultTransport)
@@ -117,6 +143,15 @@ func newTransport(base http.RoundTripper) *http.Transport {
 	}
 	t.DisableCompression = true
 	t.Proxy = nil
+	// ADP-7: the stdlib keeps 2 idle connections per host, so with the
+	// limiter's 64 concurrent fetches most misses opened a new TCP and TLS
+	// connection. A transport that already allows more keeps its value.
+	if t.MaxIdleConnsPerHost < idleConnsPerHost {
+		t.MaxIdleConnsPerHost = idleConnsPerHost
+	}
+	if t.MaxIdleConns != 0 && t.MaxIdleConns < idleConnsPerHost {
+		t.MaxIdleConns = idleConnsPerHost
+	}
 	return t
 }
 
@@ -169,6 +204,12 @@ func (o *TransportOrigin) Fetch(ctx context.Context, req *weir.Request) (*weir.R
 // HandlerOrigin calls an in-process http.Handler, buffering nothing: the
 // handler runs on its own goroutine and writes into a pipe that becomes the
 // response body. The Caddy adapter reuses this shape for next (08).
+//
+// On a request that is passed through (weir.Request.PassThrough) the
+// handler's r.RemoteAddr is the client's address (weir.Request.Client) with
+// port 0, so IP allow-lists and rate limiters in the handler see the client
+// and not an empty string. A cacheable fetch leaves it empty: its response
+// is shared, so the client that triggered it must not shape it (INV-1).
 type HandlerOrigin struct{ Handler http.Handler }
 
 // Fetch returns once the handler writes headers or returns. Cancelling ctx,
@@ -198,6 +239,9 @@ func (o *HandlerOrigin) Fetch(ctx context.Context, req *weir.Request) (*weir.Res
 	if req.Scheme == "https" {
 		// The scheme is keyed; handlers read it from r.TLS.
 		hr.TLS = &tls.ConnectionState{}
+	}
+	if req.PassThrough && req.Client != "" {
+		hr.RemoteAddr = net.JoinHostPort(req.Client, "0") // SEC-8: the port is not known here
 	}
 	if req.Body != nil {
 		hr.Body = req.Body

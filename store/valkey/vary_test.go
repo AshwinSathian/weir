@@ -251,3 +251,48 @@ func TestSetVarySpecConcurrentWritersLoseNothing(t *testing.T) {
 		t.Fatalf("listed variants = %d (err %v), want %d", len(got.Variants), err, writers)
 	}
 }
+
+// STO-11, S-3: a spec written by a newer codec carries a field this one
+// skips, so Encode(Decode(stored)) is not the stored bytes. An older node
+// must still swap it (else it loses every swap on a mixed fleet), and must
+// still lose to a concurrent writer.
+func TestSetVarySpecOverNewerCodecRecord(t *testing.T) {
+	var k store.Key
+	k[0] = 9
+	now := time.Now()
+	newer := func(t *testing.T, e *store.Entry) []byte {
+		b, err := store.Encode(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return append(b, 200, 3, 'n', 'e', 'w') // an unknown field: tag, length, bytes
+	}
+	t.Run("swaps over the record it read", func(t *testing.T) {
+		s, cl := connected(t, nil)
+		cl.kv.vals = map[string][]byte{s.entryKey(k): newer(t, specEntry(now, "en"))}
+		cl.kv.pxat = map[string]int64{s.entryKey(k): now.Add(time.Hour).UnixMilli()}
+		got, err := s.Get(t.Context(), k)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := s.SetVarySpec(t.Context(), k, got, specEntry(now, "en", "fr")); !ok || err != nil {
+			t.Fatalf("swap over a newer-codec record = %v, %v", ok, err)
+		}
+		if cur, _ := s.Get(t.Context(), k); len(cur.Variants) != 2 {
+			t.Fatalf("variants = %d, want 2", len(cur.Variants))
+		}
+	})
+	t.Run("still loses to a record that changed", func(t *testing.T) {
+		s, cl := connected(t, nil)
+		cl.kv.vals = map[string][]byte{s.entryKey(k): newer(t, specEntry(now, "en"))}
+		cl.kv.pxat = map[string]int64{s.entryKey(k): now.Add(time.Hour).UnixMilli()}
+		got, err := s.Get(t.Context(), k)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cl.kv.vals[s.entryKey(k)] = newer(t, specEntry(now, "de")) // another node's swap
+		if ok, _ := s.SetVarySpec(t.Context(), k, got, specEntry(now, "en", "fr")); ok {
+			t.Fatal("swapped over a record another writer replaced")
+		}
+	})
+}

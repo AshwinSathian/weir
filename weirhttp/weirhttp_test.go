@@ -234,7 +234,7 @@ func TestWriteError(t *testing.T) {
 		{"shed is 503 with Retry-After", &weir.RetryError{Err: weir.ErrShed, After: 1500 * time.Millisecond}, 503, "2"},
 		{"origin timeout is 504", weir.ErrOriginTimeout, 504, ""},
 		{"unknown error is 502", errors.New("boom"), 502, ""},
-		{"client gone writes nothing", context.Canceled, 200, ""},
+		{"client gone is a bare 499", context.Canceled, 499, ""},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -243,7 +243,7 @@ func TestWriteError(t *testing.T) {
 			if w.Code != tc.code || w.Header().Get("Retry-After") != tc.retryAfter {
 				t.Errorf("got %d Retry-After %q, want %d %q", w.Code, w.Header().Get("Retry-After"), tc.code, tc.retryAfter)
 			}
-			if tc.code == 200 && w.Body.Len() != 0 {
+			if tc.code == 499 && w.Body.Len() != 0 {
 				t.Errorf("wrote body %q for a gone client", w.Body)
 			}
 		})
@@ -291,10 +291,11 @@ func TestDefaultTransportIgnoresProxyEnv(t *testing.T) {
 	}
 }
 
-// FR-UPG-1, INV-1: an Upgrade whose only token is h2c (curl --http2 on an
-// http URL) is served through the engine and keyed like a plain request;
-// the origin never sees Upgrade or HTTP2-Settings. h2c next to websocket
-// still routes around the engine (T-44).
+// FR-UPG-1, INV-1: an Upgrade without a websocket token (h2c from curl
+// --http2 on an http URL, or an invented one) is served through the engine
+// and keyed like a plain request; the origin never sees Upgrade or
+// HTTP2-Settings. h2c next to websocket still routes around the engine
+// (T-44).
 func TestH2CUpgradeServedNormally(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := &seen{}
@@ -321,6 +322,13 @@ func TestH2CUpgradeServedNormally(t *testing.T) {
 		code, h := send("h2c")
 		if code != http.StatusOK || !strings.Contains(h.Get("Cache-Status"), "hit") {
 			t.Errorf("h2c: status %d Cache-Status %q, want a hit on the plain entry", code, h.Get("Cache-Status"))
+		}
+		// SEC-2 (v1.2.0 review), T-44: an invented Upgrade value is ignored,
+		// so it cannot take a request around the cache and its limiter.
+		for range 5 {
+			if code, h := send("nonsense"); code != http.StatusOK || !strings.Contains(h.Get("Cache-Status"), "hit") {
+				t.Errorf("Upgrade nonsense: status %d Cache-Status %q, want a hit", code, h.Get("Cache-Status"))
+			}
 		}
 		if code, _ := send("h2c, websocket"); code != http.StatusNotImplemented {
 			t.Errorf("h2c, websocket: status %d, want 501 from Handler", code)
@@ -702,4 +710,46 @@ func TestWriteResponseSharesValuesSafely(t *testing.T) {
 	if !reflect.DeepEqual(h, want) {
 		t.Fatalf("the response's header changed:\n got %v\nwant %v", h, want)
 	}
+}
+
+// brokenBody returns its bytes and then an error that is not io.EOF: the
+// origin connection broke mid-body.
+type brokenBody struct{ n int }
+
+func (b *brokenBody) Read(p []byte) (int, error) {
+	if b.n == 0 {
+		return 0, errors.New("origin connection reset")
+	}
+	n := min(len(p), b.n)
+	clear(p[:n])
+	b.n -= n
+	return n, nil
+}
+func (b *brokenBody) Close() error { return nil }
+
+// NFR-2, D-R7 (ADP-2 of the v1.2.0 review): a streamed body that breaks after
+// the status line was sent must reach the client as a broken response, never
+// as a clean end a browser or downstream cache would keep.
+func TestMiddlewareAbortsTruncatedStream(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		origin := weir.OriginFunc(func(context.Context, *weir.Request) (*weir.Response, error) {
+			return &weir.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/plain"}}, Body: &brokenBody{n: 1000}}, nil
+		})
+		e, err := weir.New(weir.Config{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = e.Close(context.Background()) }()
+		srv := httptest.NewTestServer(t, weirhttp.Handler(e, origin))
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://example.com/report", strings.NewReader("x"))
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, err := io.ReadAll(resp.Body)
+		if resp.StatusCode != http.StatusOK || err == nil {
+			t.Fatalf("status %d, %d bytes, read error %v; want a read error", resp.StatusCode, len(b), err)
+		}
+	})
 }

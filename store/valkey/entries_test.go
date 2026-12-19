@@ -411,3 +411,53 @@ func (f *fakeClient) renewIfEqual(_ context.Context, key string, val []byte, px 
 	f.kv.renews++
 	return true, nil
 }
+
+// slowSet holds a SET on the wire until the test releases it.
+type slowSet struct {
+	*fakeClient
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (c *slowSet) set(ctx context.Context, key string, val []byte, pxat int64) error {
+	close(c.entered)
+	<-c.release
+	return c.fakeClient.set(ctx, key, val, pxat)
+}
+
+// STO-8, 05 §7 (local tier): a Get that starts while this node's Set is on
+// the wire, and reads the record that Set replaces, must not leave that
+// older record as the local copy once Set has returned.
+func TestLocalTierGetRacingOwnSetKeepsNewer(t *testing.T) {
+	s, cl := connected(t, func(c *Config) { c.LocalTier = &LocalTierConfig{} })
+	var k store.Key
+	k[0] = 7
+	now := time.Now()
+	r1 := testEntry(now)
+	r1.Body = []byte("r1")
+	if _, err := s.setRemote(t.Context(), k, r1); err != nil {
+		t.Fatal(err)
+	}
+	w := &slowSet{fakeClient: cl, entered: make(chan struct{}), release: make(chan struct{})}
+	s.mu.Lock()
+	s.cl = w
+	s.mu.Unlock()
+
+	r2 := testEntry(now)
+	r2.Body = []byte("r2")
+	setDone := make(chan struct{})
+	go func() { defer close(setDone); _ = s.Set(context.Background(), k, r2) }()
+	<-w.entered // Set has counted its write and its SET is on the wire
+
+	cl.vary.afterGet = func() { // the read answered r1; now the SET lands and Set returns
+		cl.vary.afterGet = nil
+		close(w.release)
+		<-setDone
+	}
+	if _, err := s.Get(t.Context(), k); err != nil {
+		t.Fatal(err)
+	}
+	if loc, ok := s.local.get(t.Context(), k); ok && string(loc.Body) != "r2" {
+		t.Fatalf("local copy = %q after this node stored r2", loc.Body)
+	}
+}

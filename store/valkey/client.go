@@ -14,9 +14,10 @@ import (
 // client is the part of the Valkey client the store uses. It is a seam so
 // tests can stand in a fake without implementing valkey.Client.
 type client interface {
-	// policies returns maxmemory-policy for every node the client knows
-	// (all primaries and replicas in cluster mode), keyed by address.
-	policies(ctx context.Context) (map[string]string, error)
+	// policies returns maxmemory-policy and maxmemory for every node the
+	// client knows (all primaries and replicas in cluster mode), keyed by
+	// address.
+	policies(ctx context.Context) (map[string]nodeMemory, error)
 	// get returns the value at key, or an error for which valkey.IsValkeyNil
 	// is true when the key is absent.
 	get(ctx context.Context, key string) ([]byte, error)
@@ -298,18 +299,38 @@ func (v valkeyClient) evalWriteWait(ctx context.Context, keys, args []string, re
 				return err
 			}
 		}
+		// WAIT answers with the replicas that acknowledged, not an error, when
+		// it times out. Fewer than asked means the epoch may not survive a
+		// failover, which is what the option exists to rule out.
+		if n, err := res[1].AsInt64(); err != nil || n < replicas {
+			return fmt.Errorf("%w: %d of %d acknowledged", errNoReplicaAck, n, replicas)
+		}
 		return nil
 	})
 }
 
-func (v valkeyClient) policies(ctx context.Context) (map[string]string, error) {
-	out := make(map[string]string)
+// nodeMemory is what one node reports for the connect check.
+type nodeMemory struct {
+	policy    string // maxmemory-policy
+	maxmemory string // maxmemory in bytes, as the server prints it
+}
+
+func (v valkeyClient) policies(ctx context.Context) (map[string]nodeMemory, error) {
+	out := make(map[string]nodeMemory)
 	for addr, n := range v.c.Nodes() {
-		m, err := n.Do(ctx, n.B().ConfigGet().Parameter("maxmemory-policy").Build()).AsStrMap()
-		if err != nil {
-			return nil, fmt.Errorf("store: valkey: config get maxmemory-policy on %s: %w", addr, err)
+		var nm nodeMemory
+		for _, p := range [...]string{"maxmemory-policy", "maxmemory"} {
+			m, err := n.Do(ctx, n.B().ConfigGet().Parameter(p).Build()).AsStrMap()
+			if err != nil {
+				return nil, fmt.Errorf("store: valkey: config get %s on %s: %w", p, addr, err)
+			}
+			if p == "maxmemory" {
+				nm.maxmemory = m[p]
+			} else {
+				nm.policy = m[p]
+			}
 		}
-		out[addr] = m["maxmemory-policy"]
+		out[addr] = nm
 	}
 	return out, nil
 }
@@ -321,20 +342,26 @@ func policyOK(p string) bool {
 }
 
 // checkPolicy refuses a server that may evict keys without a TTL: epoch
-// state has none, and a lost epoch is a missed purge (T-29, 05 §7). It runs
-// once per successful connect, so a later CONFIG SET or a node that joins
-// the cluster afterwards is not rechecked.
-func checkPolicy(policies map[string]string) error {
-	if len(policies) == 0 {
+// state has none, and a lost epoch is a missed purge (T-29, 05 §7). It also
+// refuses maxmemory 0 (the server default): nothing then bounds the keyspace
+// but entry TTLs, and unique cacheable URLs grow the server until the host
+// runs out of memory (NFR-3). It runs once per successful connect, so a
+// later CONFIG SET or a node that joins the cluster afterwards is not
+// rechecked.
+func checkPolicy(nodes map[string]nodeMemory) error {
+	if len(nodes) == 0 {
 		return fmt.Errorf("store: valkey: %w: no node reported maxmemory-policy; set SkipPolicyCheck if the service hides it", errPolicy)
 	}
-	for _, addr := range slices.Sorted(maps.Keys(policies)) {
-		p := policies[addr]
-		if p == "" {
+	for _, addr := range slices.Sorted(maps.Keys(nodes)) {
+		nm := nodes[addr]
+		if nm.policy == "" {
 			return fmt.Errorf("store: valkey: %w: node %s reported no maxmemory-policy; set SkipPolicyCheck if the service hides it", errPolicy, addr)
 		}
-		if !policyOK(p) {
-			return fmt.Errorf("store: valkey: %w: node %s has maxmemory-policy %q, which can evict epoch keys; use volatile-lfu or noeviction (or set SkipPolicyCheck)", errPolicy, addr, p)
+		if !policyOK(nm.policy) {
+			return fmt.Errorf("store: valkey: %w: node %s has maxmemory-policy %q, which can evict epoch keys; use volatile-lfu or noeviction (or set SkipPolicyCheck)", errPolicy, addr, nm.policy)
+		}
+		if mm, err := strconv.ParseInt(nm.maxmemory, 10, 64); err != nil || mm <= 0 {
+			return fmt.Errorf("store: valkey: %w: node %s has maxmemory %q, which bounds nothing; set maxmemory (or set SkipPolicyCheck)", errPolicy, addr, nm.maxmemory)
 		}
 	}
 	return nil

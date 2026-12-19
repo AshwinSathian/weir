@@ -574,3 +574,68 @@ func TestHandlerOriginTrailers(t *testing.T) {
 		t.Fatalf("trailers = %v, want %v", got, want)
 	}
 }
+
+// T-4, FR-FWD-8 (SEC-5 of the v1.2.0 review): the default mode also removes
+// the client-address fields of CDNs and load balancers, and every such field
+// spelled with '_', which CGI, WSGI and PHP origins read as the '-' name.
+func TestTransportOriginStripsClientAliases(t *testing.T) {
+	aliases := []string{"X_Forwarded_For", "X_REAL_IP", "True-Client-Ip", "Cf-Connecting-Ip", "Fastly-Client-Ip",
+		"X-Client-Ip", "X-Cluster-Client-Ip", "X-Original-Forwarded-For", "x_forwarded_host"}
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		for k := range r.Header {
+			got = append(got, k)
+		}
+	}))
+	defer srv.Close()
+	u, _ := url.Parse(srv.URL)
+	h := http.Header{"Accept": {"*/*"}}
+	for _, name := range aliases {
+		h[name] = []string{"6.6.6.6"} // as sent, not canonicalized
+	}
+	req := &weir.Request{Method: http.MethodPost, Scheme: "http", Host: "example.com", Path: "/login", Client: "203.0.113.9", PassThrough: true, Header: h}
+	resp, err := (&weirhttp.TransportOrigin{Target: u}).Fetch(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	for _, k := range got {
+		if k != "Accept" && k != "Accept-Encoding" && k != "Content-Length" && k != "User-Agent" {
+			t.Errorf("origin received %s", k)
+		}
+	}
+}
+
+// SEC-8 of the v1.2.0 review: a handler behind HandlerOrigin sees the
+// client's address on a request passed through, and none on a cacheable
+// fetch, whose response is shared (INV-1).
+func TestHandlerOriginRemoteAddr(t *testing.T) {
+	var seen string
+	o := &weirhttp.HandlerOrigin{Handler: http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { seen = r.RemoteAddr })}
+	for _, tc := range []struct {
+		pass bool
+		want string
+	}{{true, "203.0.113.9:0"}, {false, ""}} {
+		req := &weir.Request{Method: http.MethodPost, Scheme: "http", Host: "example.com", Path: "/a", Client: "203.0.113.9", PassThrough: tc.pass, Header: http.Header{}}
+		resp, err := o.Fetch(t.Context(), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+		if seen != tc.want {
+			t.Errorf("PassThrough %v: RemoteAddr %q, want %q", tc.pass, seen, tc.want)
+		}
+	}
+}
+
+// ADP-7 of the v1.2.0 review: the default transport keeps enough idle
+// connections for the limiter's 64 concurrent fetches; the stdlib keeps 2.
+func TestDefaultTransportIdleConns(t *testing.T) {
+	if tr := weirhttp.NewTransportForTest(http.DefaultTransport); tr.MaxIdleConnsPerHost < 64 || tr.MaxIdleConns < 64 {
+		t.Fatalf("MaxIdleConnsPerHost %d, MaxIdleConns %d, want at least 64", tr.MaxIdleConnsPerHost, tr.MaxIdleConns)
+	}
+	if tr := weirhttp.NewTransportForTest(&http.Transport{MaxIdleConnsPerHost: 500}); tr.MaxIdleConnsPerHost != 500 {
+		t.Fatalf("a larger configured value was lowered to %d", tr.MaxIdleConnsPerHost)
+	}
+}

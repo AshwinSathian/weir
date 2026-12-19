@@ -2,7 +2,9 @@ package weir
 
 import (
 	"context"
+	"fmt"
 	"math"
+	"runtime/debug"
 	"time"
 
 	"github.com/AshwinSathian/weir/internal/httpcc"
@@ -90,6 +92,13 @@ const owedRefreshWait = time.Minute
 // Limiter.MaxQueue wait in all, a quarter of that for one partition; past
 // that the refresh is dropped and counted as before.
 func (e *Engine) owedRefresh(ctx context.Context, c *keys.Classified, lk lookupResult, origin Origin) {
+	if e.cb.Blocked(c.PartitionH) {
+		// CON-9: the breaker would refuse the fetch. Starting the attempt
+		// anyway cost every stale hit a goroutine, a limiter slot, a lookup
+		// and a flight, at the moment the stale path carries the site.
+		emit(e.cfg.Observer, Event{Kind: EvRefreshDropped, Time: time.Now(), Partition: c.Partition, Reason: "circuit-open"})
+		return
+	}
 	ck := lk.ck
 	// ponytail: one lock for every stale hit. The flight table it stands in
 	// for has 64 shards; shard this map the same way if stale hits ever
@@ -112,6 +121,7 @@ func (e *Engine) owedRefresh(ctx context.Context, c *keys.Classified, lk lookupR
 	sc := shared(c) // the wait and the fetch outlive this request
 	if !e.goBackground(func(bg context.Context) {
 		defer done()
+		defer e.recoverBackground("owed refresh")
 		// The wait ends after owedRefreshWait, or when Close begins
 		// (waitCtx), which is before bg ends.
 		wctx, cancel := context.WithTimeout(bg, owedRefreshWait)
@@ -119,6 +129,11 @@ func (e *Engine) owedRefresh(ctx context.Context, c *keys.Classified, lk lookupR
 		permit, err := e.limFor(sc).Acquire(wctx, limiter.Refresh, sc.PartitionH, sc.HostH)
 		stop()
 		cancel()
+		if err == nil {
+			// CON-15: whatever ends this goroutine frees the slot; Release
+			// is a no-op once the fetch has released it.
+			defer permit.Release()
+		}
 		if err == nil && e.closed.Load() { // granted as Close began: start nothing new
 			permit.Release()
 			err = ErrClosed
@@ -162,5 +177,16 @@ func (e *Engine) owedRefresh(ctx context.Context, c *keys.Classified, lk lookupR
 	}) {
 		done()
 		emit(e.cfg.Observer, Event{Kind: EvRefreshDropped, Time: time.Now(), Partition: c.Partition, Reason: "closed"})
+	}
+}
+
+// recoverBackground, deferred first in an engine goroutine that runs code
+// the engine does not own (an Observer, a Logger, a store) outside a
+// flight, turns a panic there into a log line: on such a goroutine it would
+// end the process (NFR-2, CON-15). A flight has its own recover in
+// runFlight, which publishes the panic to its waiters.
+func (e *Engine) recoverBackground(work string) {
+	if r := recover(); r != nil {
+		e.cfg.Logger.Error("weir: panic in background work", "work", work, "panic", fmt.Sprint(r), "stack", string(debug.Stack()))
 	}
 }

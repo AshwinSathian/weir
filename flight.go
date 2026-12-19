@@ -52,7 +52,8 @@ type flightResult struct {
 	ci          CacheInfo    // for the creator's response
 	entry       *store.Entry // the storable entry followers share; nil when not shareable
 	vk          store.Key    // the variant key entry answers (Primary without Vary)
-	errHeader   http.Header  // a buffered 5xx's header, which followers copy (04 §6.6)
+	errHeader   http.Header  // a buffered 5xx's storable header, which followers copy (04 §6.6)
+	errPrivate  bool         // that 5xx was private or no-store: followers get no body (D-R1)
 	// fromStore: no fetch ran. The flight's creator found entry stored by
 	// the flight before it (storedMeanwhile), and every waiter serves it as
 	// a hit.
@@ -147,7 +148,7 @@ func (e *Engine) fetchCoalesced(ctx context.Context, sp *fetchSpec, origin Origi
 				return e.fetchDirect(ctx, sp, origin)
 			}
 			waited = true
-			if r := e.staleOnTimeout(sp); r != nil {
+			if r := e.staleOnTimeout(ctx, sp); r != nil {
 				emit(e.cfg.Observer, Event{Kind: EvCoalesceTimeout, Time: time.Now(), Partition: c.Partition, Reason: "stale"})
 				if created {
 					e.leaveFlight(f)
@@ -166,8 +167,11 @@ func (e *Engine) fetchCoalesced(ctx context.Context, sp *fetchSpec, origin Origi
 			// FR-COA-4: a follower keeps a flight that is still inside its
 			// bound: the wait for a half-open probe, the queue wait and the
 			// origin timeout. Fetching now would turn one slow fetch into
-			// MaxPerPartition of them and shed the rest (T-19).
-			timer.Reset(e.cfg.Timeouts.Origin + 2*e.cfg.Limiter.MaxQueueWait - e.cfg.Coalesce.FollowerMaxWait)
+			// MaxPerPartition of them and shed the rest (T-19). The flight
+			// may be a refresh, a range fill or a warm fetch, which run under
+			// Timeouts.Background: the longer of the two bounds (CON-11).
+			bound := max(e.cfg.Timeouts.Origin, e.cfg.Timeouts.Background)
+			timer.Reset(bound + 2*e.cfg.Limiter.MaxQueueWait - e.cfg.Coalesce.FollowerMaxWait)
 		case <-ctx.Done():
 			if created {
 				e.leaveFlight(f)
@@ -200,7 +204,7 @@ func (e *Engine) fetchCoalesced(ctx context.Context, sp *fetchSpec, origin Origi
 	// through its own lookup's stale entry (01 §7.2). Followers of an
 	// over-size 5xx stream re-enter below and fetch once more.
 	if (owner || !fr.live()) && failed(ctx, fr) {
-		resp, err := e.onFetchError(sp, fr, owner)
+		resp, err := e.onFetchError(ctx, sp, fr, owner)
 		return resp, shared(err)
 	}
 	if fr.err != nil {
@@ -301,7 +305,7 @@ func (e *Engine) runFlight(bg, reqCtx context.Context, f *coalesce.Flight, sp *f
 		if fr.shareable && !e.purgedSince(ctx, &store.Entry{Tags: fr.shareTags, RequestTime: fr.reqTime}) {
 			vk := keys.VariantKey(sp.c.Primary, fr.shareVary, sp.c.Forwarded.Header)
 			fr.share = newSharedStream(fr.resp, storedHeader(fr.resp.Header, e.cfg.Storable.StripSetCookie), fr.shareVary, vk,
-				e.cfg.Storable.MaxObjectBytes, e.resumer(bg, reqCtx, origin, fr.resp.Header))
+				e.cfg.Storable.MaxObjectBytes, e.resumer(origin, fr.resp.Header))
 		}
 	}
 }
@@ -456,32 +460,47 @@ func (e *Engine) leaveFlight(f *coalesce.Flight) {
 // reader's own request (partition, host, breaker partition). Nil unless the
 // origin advertised byte ranges and gave exactly one strong entity-tag,
 // which is what makes "the rest of the same body" checkable; the reader is
-// cut off then. The fetch takes the creator context's values, since the
-// reader's own request context is not kept, and ends at Close (FR-COA-9).
-func (e *Engine) resumer(bg, reqCtx context.Context, origin Origin, h http.Header) resumeFunc {
+// cut off then. The fetch takes the reader's own request context, so it
+// carries that request's values and ends when its client leaves, and runs
+// as engine work (goBackground): it never starts after Close, and Close
+// cancels it and its body (FR-COA-9, FR-LCY-2).
+func (e *Engine) resumer(origin Origin, h http.Header) resumeFunc {
 	etags := h["Etag"]
 	if !acceptsByteRanges(h["Accept-Ranges"]) || len(etags) != 1 || etags[0] == "" || strings.HasPrefix(etags[0], "W/") {
 		return nil
 	}
 	etag := etags[0]
-	return func(c *keys.Classified, off int64) (io.ReadCloser, error) {
-		ctx, cancel := context.WithCancel(context.WithoutCancel(reqCtx))
-		stop := context.AfterFunc(bg, cancel)
-		end := func() { stop(); cancel() }
-		res := e.fetch(ctx, c.AsResume(off, etag), origin, limiter.Foreground, fetchOpts{}, nil, nil)
-		if res.err != nil {
-			end()
-			return nil, res.err
+	return func(reqCtx context.Context, c *keys.Classified, off int64) (io.ReadCloser, error) {
+		type result struct {
+			body io.ReadCloser
+			err  error
 		}
-		// Anything but the rest of this body (a 200 after If-Range failed, a
-		// range starting elsewhere) would be spliced onto bytes already sent.
-		if res.resp.StatusCode != http.StatusPartialContent ||
-			!strings.HasPrefix(res.resp.Header.Get("Content-Range"), "bytes "+strconv.FormatInt(off, 10)+"-") {
-			closeBody(res.resp)
-			end()
-			return nil, errSharedTooSlow
+		ch := make(chan result, 1)
+		if !e.goBackground(func(bg context.Context) {
+			ctx, cancel := context.WithCancel(reqCtx)
+			stop := context.AfterFunc(bg, cancel)
+			end := func() { stop(); cancel() }
+			res := e.fetch(ctx, c.AsResume(off, etag), origin, limiter.Foreground, fetchOpts{}, nil, nil)
+			if res.err != nil {
+				end()
+				ch <- result{err: res.err}
+				return
+			}
+			// Anything but the rest of this body (a 200 after If-Range failed, a
+			// range starting elsewhere) would be spliced onto bytes already sent.
+			if res.resp.StatusCode != http.StatusPartialContent ||
+				!strings.HasPrefix(res.resp.Header.Get("Content-Range"), "bytes "+strconv.FormatInt(off, 10)+"-") {
+				closeBody(res.resp)
+				end()
+				ch <- result{err: errSharedTooSlow}
+				return
+			}
+			ch <- result{body: &cancelOnClose{ReadCloser: res.resp.Body, cancel: end}}
+		}) {
+			return nil, ErrClosed
 		}
-		return &cancelOnClose{ReadCloser: res.resp.Body, cancel: end}, nil
+		r := <-ch // the fetch honors ctx, so a client that leaves ends this wait
+		return r.body, r.err
 	}
 }
 
@@ -533,7 +552,7 @@ func (e *Engine) serveShared(ctx context.Context, sp *fetchSpec, origin Origin, 
 	resp := &Response{StatusCode: s.status, Header: maps.Clone(h), Body: http.NoBody}
 	if c.Head {
 		s.release()
-	} else if r := s.attach(c); r != nil {
+	} else if r := s.attach(ctx, c); r != nil {
 		resp.Body = r
 	} else {
 		return e.reenter(ctx, sp, origin)
@@ -547,17 +566,31 @@ func (e *Engine) serveShared(ctx context.Context, sp *fetchSpec, origin Origin, 
 
 // staleOnTimeout serves the stale entry when stale-if-error permits it at
 // the current time (FR-COA-4), else returns nil.
-func (e *Engine) staleOnTimeout(sp *fetchSpec) *Response {
+func (e *Engine) staleOnTimeout(ctx context.Context, sp *fetchSpec) *Response {
 	ent := sp.lk.entry
 	if ent == nil {
 		return nil
 	}
 	now := time.Now()
-	if staleness, ok := e.staleOK(sp, now); ok {
+	if staleness, ok := e.staleNow(ctx, sp, now); ok {
 		emit(e.cfg.Observer, Event{Kind: EvStaleServed, Time: now, Partition: sp.c.Partition, Reason: "coalesce-timeout"})
 		return e.fromEntry(sp.c, ent, now, CacheInfo{Hit: true, Stale: StaleCoalesceTimeout, TTL: -staleness})
 	}
 	return nil
+}
+
+// staleNow is staleOK with the purge epoch read again (FR-PRG-3, FR-PRG-7,
+// D-R5). The lookup's epoch can be a whole origin timeout old by the time a
+// fetch fails, and a hard purge in between must reach the fallback. A read
+// error keeps the lookup's epoch (T-9).
+func (e *Engine) staleNow(ctx context.Context, sp *fetchSpec, now time.Time) (time.Duration, bool) {
+	ent := sp.lk.entry
+	if ep, ok, err := e.sg.newestEpoch(ctx, ent.Tags, ent.RequestTime); err == nil {
+		cur := *sp
+		cur.lk.epoch, cur.lk.epochOK = ep, ok
+		sp = &cur
+	}
+	return e.staleOK(sp, now)
 }
 
 // failed reports whether fr is an error condition for stale serving (01
@@ -572,10 +605,10 @@ func failed(ctx context.Context, fr *flightResult) bool {
 // forbids serving it and the origin gave no response (FR-STL-4), else the
 // error or the 5xx. own is true when the request owns fr.resp. The flight
 // already wrote any negative entry (fetchStored), once for all waiters.
-func (e *Engine) onFetchError(sp *fetchSpec, fr *flightResult, own bool) (*Response, error) {
+func (e *Engine) onFetchError(ctx context.Context, sp *fetchSpec, fr *flightResult, own bool) (*Response, error) {
 	if ent := sp.lk.entry; ent != nil {
 		now := time.Now()
-		if staleness, ok := e.staleOK(sp, now); ok {
+		if staleness, ok := e.staleNow(ctx, sp, now); ok {
 			if own {
 				closeBody(fr.resp)
 			}
@@ -594,7 +627,7 @@ func (e *Engine) onFetchError(sp *fetchSpec, fr *flightResult, own bool) (*Respo
 		return e.respond(sp.c, fr), nil
 	}
 	r := &Response{StatusCode: fr.ci.FwdStatus, Header: maps.Clone(fr.errHeader), Body: http.NoBody}
-	if !sp.c.Head && len(fr.body) > 0 {
+	if !sp.c.Head && !fr.errPrivate && len(fr.body) > 0 {
 		r.Body = io.NopCloser(bytes.NewReader(fr.body))
 	}
 	return e.finish(r, CacheInfo{Fwd: sp.lk.fwd, FwdStatus: r.StatusCode, Collapsed: true}), nil
@@ -617,7 +650,7 @@ func staleReason(err error) (StaleReason, string) {
 func (e *Engine) fetchDirect(ctx context.Context, sp *fetchSpec, origin Origin) (*Response, error) {
 	fr := e.fetchStored(ctx, sp, origin)
 	if failed(ctx, fr) {
-		return e.onFetchError(sp, fr, true)
+		return e.onFetchError(ctx, sp, fr, true)
 	}
 	if fr.err != nil {
 		return nil, fr.err

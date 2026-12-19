@@ -1,9 +1,12 @@
 package weir_test
 
 import (
+	"context"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -258,6 +261,62 @@ func TestNegativeRetryAfterAges(t *testing.T) {
 		time.Sleep(5 * time.Second)
 		if resp, _ := serve(t, e, getReq("/a"), o); resp.Cache.Detail != "negative" || resp.Header.Get("Retry-After") != "" {
 			t.Fatalf("after Retry-After passed: %+v %q, want negative hit without Retry-After", resp.Cache, resp.Header.Get("Retry-After"))
+		}
+	})
+}
+
+// getFailStore fails Get while failGet is set and passes everything else.
+type getFailStore struct {
+	store.Store
+	failGet atomic.Bool
+}
+
+func (s *getFailStore) Get(ctx context.Context, k store.Key) (*store.Entry, error) {
+	if s.failGet.Load() {
+		return nil, store.ErrUnavailable
+	}
+	return s.Store.Get(ctx, k)
+}
+
+// FR-NEG-1: a request that found a response never writes a negative entry,
+// even when the store cannot say at write time what the key holds (a Get
+// that fails after the fetch). The response stays and is revalidated later.
+func TestNegativeNotWrittenOverFoundResponse(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m, err := memory.New(memory.Config{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer m.Close()
+		s := &getFailStore{Store: m}
+		var step atomic.Int32
+		o := weir.OriginFunc(func(context.Context, *weir.Request) (*weir.Response, error) {
+			switch step.Load() {
+			case 0:
+				h := http.Header{"Cache-Control": {"max-age=10"}, "Etag": {`"1"`}}
+				return &weir.Response{StatusCode: 200, Header: h, Body: io.NopCloser(strings.NewReader("a"))}, nil
+			case 1:
+				s.failGet.Store(true) // the lookup has run; setNegative's read fails
+				return &weir.Response{StatusCode: 503, Header: http.Header{}, Body: http.NoBody}, nil
+			default:
+				h := http.Header{"Cache-Control": {"max-age=10"}, "Etag": {`"1"`}}
+				return &weir.Response{StatusCode: 304, Header: h, Body: http.NoBody}, nil
+			}
+		})
+		e := newEngine(t, weir.Config{Store: s, Freshness: weir.FreshnessConfig{NoJitter: true}})
+		defer closeEngine(t, e)
+
+		serve(t, e, getReq("/a"), o)
+		time.Sleep(20 * time.Second)
+		step.Store(1)
+		if resp, _ := serve(t, e, getReq("/a"), o); resp.StatusCode != http.StatusServiceUnavailable {
+			t.Fatalf("validation failure: %d, want 503", resp.StatusCode)
+		}
+		s.failGet.Store(false)
+		step.Store(2)
+		resp, body := serve(t, e, getReq("/a"), o)
+		if body != "a" || resp.Cache.FwdStatus != 304 {
+			t.Fatalf("after failure: %d %q %+v, want the 304-freshened response", resp.StatusCode, body, resp.Cache)
 		}
 	})
 }

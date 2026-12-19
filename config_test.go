@@ -200,6 +200,22 @@ func TestInvalidConfigRejected(t *testing.T) {
 		{"empty accept-encoding token", Config{Key: KeyConfig{AcceptEncoding: []string{"gzip", ""}}}, "Key.AcceptEncoding"},
 		{"informational status storable", Config{Storable: StorableConfig{Statuses: []int{101}}}, "Storable.Statuses"},
 		{"typed nil observer", Config{Observer: typedNil}, "Observer"},
+		// D-R8: ceilings on fields that size structures (MaxInt32 TopK killed the process).
+		{"top k above ceiling", Config{MissRate: MissRateConfig{TopK: math.MaxInt32}}, "MissRate.TopK"},
+		{"max queue above ceiling", Config{Limiter: LimiterConfig{MaxQueue: 1<<16 + 1}}, "Limiter.MaxQueue"},
+		{"max variants above ceiling", Config{Key: KeyConfig{MaxVariants: 257}}, "Key.MaxVariants"},
+		{"max vary headers above ceiling", Config{Key: KeyConfig{MaxVaryHeaders: 65}}, "Key.MaxVaryHeaders"},
+		{"negative ttl above an hour", Config{Negative: NegativeConfig{TTL: 1000 * time.Hour}}, "Negative.TTL"},
+		{"query params above ceiling", Config{Limits: LimitsConfig{MaxQueryParams: 1 << 20}}, "Limits.MaxQueryParams"},
+		{"max groups above ceiling", Config{Limits: LimitsConfig{MaxGroups: 1025}}, "Limits.MaxGroups"},
+		{"half-open probes above max concurrent", Config{Breaker: BreakerConfig{HalfOpenProbes: 1 << 30}}, "Breaker.HalfOpenProbes"},
+		// Settings that can never take effect (review API-8).
+		{"empty stream type", Config{Storable: StorableConfig{StreamTypes: []string{""}}}, "Storable.StreamTypes"},
+		{"stream type without subtype", Config{Storable: StorableConfig{StreamTypes: []string{"text"}}}, "Storable.StreamTypes"},
+		{"cookie keyed and bypassed", Config{Key: KeyConfig{Cookies: []string{"s"}}, Bypass: BypassConfig{Cookies: []string{"s"}}}, "Key.Cookies"},
+		{"query name kept and dropped", Config{Key: KeyConfig{QueryKeep: []string{"q"}, QueryDrop: []string{"q"}}}, "Key.QueryKeep"},
+		{"empty query drop name", Config{Key: KeyConfig{QueryDrop: []string{"*", ""}}}, "Key.QueryDrop"},
+		{"accept-encoding wildcard", Config{Key: KeyConfig{AcceptEncoding: []string{"*"}}}, "Key.AcceptEncoding"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"sync"
 	"time"
 )
@@ -60,9 +59,10 @@ type Config struct {
 }
 
 // Limiter bounds concurrent origin fetches globally and per partition,
-// with a FIFO queue that skips waiters whose partition is full (ADR-8), and
-// a second one of the same bound for Refresh fetches. Its memory is
-// O(Max + MaxQueue) whatever the number of partitions (FR-LIM-6).
+// with a queue of per-partition FIFOs served round-robin, which skips
+// partitions that are full (ADR-8), and a second one of the same bound for
+// Refresh fetches. Its memory is O(Max + MaxQueue) whatever the number of
+// partitions (FR-LIM-6).
 type Limiter struct {
 	mu       sync.Mutex
 	cfg      Config
@@ -73,13 +73,11 @@ type Limiter struct {
 	borrowed int
 	byPart   map[uint64]int // only partitions with a slot under their cap; len <= Max
 	byHost   map[uint64]int // only hosts with inflight > 0, and only when PerHost > 0; len <= Max
-	queue    []*waiter      // FIFO, len <= MaxQueue
-	queuedBy map[uint64]int // waiters per partition, each <= queueCap(); only partitions with queued > 0; len <= MaxQueue
-	// The Refresh backlog: FIFO, len <= MaxQueue, with the same share per
-	// partition. Apart from queue so that stale entries waiting for a
-	// refresh never take a place a client is waiting in (FR-LIM-4).
-	later   []*waiter
-	laterBy map[uint64]int
+	queue    fq             // Foreground and Warm waiters, at most MaxQueue
+	// The Refresh backlog, of the same bound and share per partition. Apart
+	// from queue so that stale entries waiting for a refresh never take a
+	// place a client is waiting in (FR-LIM-4).
+	later fq
 
 	// The newest miss-rate report (FR-MR-3): cap overrides per partition,
 	// at most missrate's TopK of them, in force until thrUntil. thrEnd is
@@ -110,6 +108,98 @@ type waiter struct {
 	ready   chan struct{} // closed when granted
 	granted bool
 	borrow  bool // granted past the partition's cap
+	gone    bool // left before a grant; dropped from its partition's FIFO lazily
+}
+
+// fq is one queue: a FIFO of waiters per partition, the partitions served
+// round-robin (FR-LIM-3, T-11, CON-3). A freed slot goes to the next
+// partition in turn that can use it, so a partition with one waiter is
+// served within a round however many waiters a flooded partition holds, and
+// a release passes partitions, not every waiter (PERF-7). Within a
+// partition order is FIFO.
+type fq struct {
+	parts map[uint64]*pq // partitions on ring; len <= len(ring)
+	ring  []*pq          // round-robin order; nil marks a removed entry
+	holes int            // nil entries in ring
+	next  int            // ring index the next walk starts at
+	n     int            // waiters, <= MaxQueue
+}
+
+// pq is one partition's FIFO.
+type pq struct {
+	part uint64
+	idx  int       // index in ring
+	ws   []*waiter // FIFO; entries with gone set are skipped and dropped lazily
+	live int       // waiters in ws without gone
+}
+
+func (q *fq) count(part uint64) int {
+	if p := q.parts[part]; p != nil {
+		return p.live
+	}
+	return 0
+}
+
+func (q *fq) push(w *waiter) {
+	if q.parts == nil {
+		q.parts = make(map[uint64]*pq)
+	}
+	p := q.parts[w.part]
+	if p == nil {
+		p = &pq{part: w.part, idx: len(q.ring)}
+		q.parts[w.part] = p
+		q.ring = append(q.ring, p)
+	}
+	p.ws = append(p.ws, w)
+	p.live++
+	q.n++
+}
+
+// remove takes out a waiter that left before a grant, in O(1) amortized: it
+// is marked and dropped when it reaches the head or when the dead outnumber
+// the live (P5: a partition's FIFO is at most twice its live waiters).
+func (q *fq) remove(w *waiter) {
+	p := q.parts[w.part]
+	w.gone = true
+	p.live--
+	q.n--
+	if dead := len(p.ws) - p.live; dead > p.live {
+		kept := p.ws[:0]
+		for _, x := range p.ws {
+			if !x.gone {
+				kept = append(kept, x)
+			}
+		}
+		clear(p.ws[len(kept):])
+		p.ws = kept
+	}
+	if p.live == 0 {
+		q.drop(p)
+	}
+}
+
+// drop takes partition p off the ring. Its entry becomes a hole; the ring is
+// compacted, in order, once holes are the majority (P5: len(ring) is at most
+// twice the partitions with waiters, plus one).
+func (q *fq) drop(p *pq) {
+	delete(q.parts, p.part)
+	q.ring[p.idx] = nil
+	q.holes++
+	if q.holes*2 > len(q.ring) {
+		kept, next := q.ring[:0], 0
+		for i, x := range q.ring {
+			if x == nil {
+				continue
+			}
+			if i < q.next {
+				next++
+			}
+			x.idx = len(kept)
+			kept = append(kept, x)
+		}
+		clear(q.ring[len(kept):])
+		q.ring, q.holes, q.next = kept, 0, next
+	}
 }
 
 // Permit is one held slot. Release returns it.
@@ -125,12 +215,12 @@ type Permit struct {
 func (l *Limiter) Counts() (inflight, queued int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.inflight, len(l.queue)
+	return l.inflight, l.queue.n
 }
 
 // New returns a limiter with the given bounds.
 func New(cfg Config) *Limiter {
-	l := &Limiter{cfg: cfg, byPart: make(map[uint64]int), byHost: make(map[uint64]int), queuedBy: make(map[uint64]int), laterBy: make(map[uint64]int)}
+	l := &Limiter{cfg: cfg, byPart: make(map[uint64]int), byHost: make(map[uint64]int)}
 	if cfg.Ceiling > cfg.Max {
 		l.cur, l.lastReport = cfg.Max, time.Now()
 	}
@@ -317,6 +407,16 @@ func (l *Limiter) expire() bool {
 // query strings.
 func (l *Limiter) queueCap() int { return max(l.cfg.PerPartition, l.cfg.MaxQueue/4) }
 
+// queueFull reports whether q has no place for one more waiter of a
+// partition that has queued waiters already. The last quarter of the queue
+// is kept for partitions with fewer than PerPartition waiters: four flooded
+// partitions at queueCap filled it whole, and every other path was shed at
+// once (CON-3).
+func (l *Limiter) queueFull(q *fq, queued int) bool {
+	return q.n >= l.cfg.MaxQueue || queued >= l.queueCap() ||
+		queued >= l.cfg.PerPartition && q.n >= l.cfg.MaxQueue-l.cfg.MaxQueue/4
+}
+
 // canRun reports whether a fetch of class c for part and host may take a
 // slot now, and whether that slot is one past the partition's cap. Caller
 // holds l.mu.
@@ -420,17 +520,16 @@ func (l *Limiter) acquire(ctx context.Context, c Class, over bool, part, host ui
 	// other hosts then shed. Upgrade: a per-host queued count like queuedBy.
 	// T-11: a flood on one partition, whose waiters cannot run anyway,
 	// must not fill the queue every other partition shares (FR-LIM-3).
-	q, by := &l.queue, l.queuedBy
+	q := &l.queue
 	if c == Refresh {
-		q, by = &l.later, l.laterBy
+		q = &l.later
 	}
-	if len(*q) >= l.cfg.MaxQueue || by[part] >= l.queueCap() {
+	if l.queueFull(q, q.count(part)) {
 		l.mu.Unlock()
 		return nil, ErrQueueFull
 	}
 	w := &waiter{part: part, host: host, class: c, over: over, ready: make(chan struct{})}
-	*q = append(*q, w)
-	by[part]++
+	q.push(w)
 	l.mu.Unlock()
 
 	var expired <-chan time.Time
@@ -459,10 +558,7 @@ func (l *Limiter) acquire(ctx context.Context, c Class, over bool, part, host ui
 	if w.granted { // a grant won the race: the slot is ours, keep it.
 		return &Permit{l: l, part: part, host: host, borrow: w.borrow}, nil
 	}
-	if i := slices.Index(*q, w); i >= 0 {
-		*q = slices.Delete(*q, i, i+1)
-		unqueue(by, part)
-	}
+	q.remove(w)
 	return nil, err
 }
 
@@ -491,48 +587,129 @@ func (p *Permit) Release() {
 	l.grant()
 }
 
-// grant gives a slot, in FIFO order, to every waiter that can now run:
-// first the clients' queue, then the refresh backlog with what is left.
-// Caller holds l.mu.
+// grant gives a slot to every waiter that can now run: first the clients'
+// queue, then the refresh backlog with what is left. Caller holds l.mu.
 func (l *Limiter) grant() {
-	l.queue = l.grantFrom(l.queue, l.queuedBy)
-	l.later = l.grantFrom(l.later, l.laterBy)
+	l.grantFrom(&l.queue)
+	l.grantFrom(&l.later)
 }
 
-// grantFrom is grant for one queue; it returns the waiters still waiting.
-func (l *Limiter) grantFrom(q []*waiter, by map[uint64]int) []*waiter {
-	// ponytail: the walk passes every waiter whose partition is full before
-	// it finds one that can run, at most MaxQueue (8192 by default) of them,
-	// about 8 ns each: four flooded paths at their queue cap cost a release
-	// some 65 µs under the lock, and a full refresh backlog whose slots
-	// outside the reserve are all taken costs the same again. Per-partition
-	// queues if that ever shows.
-	kept := q[:0]
-	for i, w := range q {
-		if l.inflight >= l.limit() {
-			// No slot is left for any class, so nobody behind w can run
-			// either. The usual Release frees one slot and ends here after
-			// the first waiter that takes it, not after the whole queue.
-			kept = append(kept, q[i:]...)
-			break
-		}
-		if ok, borrow := l.canRun(w.class, w.over, w.part, w.host); ok {
-			l.hold(w.part, w.host, borrow)
-			w.granted, w.borrow = true, borrow
-			close(w.ready)
-			unqueue(by, w.part)
+// grantFrom is grant for one queue. It goes round the partitions from where
+// the last walk stopped, one grant per partition per round, until a round
+// grants nothing or no slot is left.
+//
+// ponytail: a partition whose head cannot run is scanned for one that can
+// (another class, another host) unless the partition is at its cap with
+// nothing to borrow, which rules out all of its waiters at once. Waiters
+// held back by the reserve or by PerHost are therefore passed one by one,
+// at most MaxQueue of them; warm-ups and floods of one host are the cases.
+// Per-host FIFOs if that ever shows.
+func (l *Limiter) grantFrom(q *fq) {
+	for q.n > 0 && l.inflight < l.limit() {
+		// The partition holding the fewest slots goes first. A plain walk
+		// from where the last one stopped let a flooded partition that had
+		// just released a slot win it back ahead of a path holding none
+		// (CON-3: a fifth path waited 10 releases).
+		if p := l.leastLoaded(q); p != nil && l.grantOne(q, p) {
+			q.next = p.idx + 1
 			continue
 		}
-		kept = append(kept, w)
+		granted := false
+		for range len(q.ring) {
+			if l.inflight >= l.limit() {
+				// No slot is left for any class: nobody can run.
+				return
+			}
+			if len(q.ring) == 0 {
+				return
+			}
+			if q.next >= len(q.ring) {
+				q.next = 0
+			}
+			p := q.ring[q.next]
+			q.next++
+			if p == nil || l.partBlocked(p.part) {
+				continue
+			}
+			if l.grantOne(q, p) {
+				granted = true
+			}
+		}
+		if !granted {
+			return
+		}
 	}
-	clear(q[len(kept):])
-	return kept
 }
 
-// unqueue drops one waiter of part from a queue's per-partition count.
-// Caller holds l.mu.
-func unqueue(by map[uint64]int, part uint64) {
-	if by[part]--; by[part] <= 0 {
-		delete(by, part)
+// leastLoaded returns the waiting partition that holds the fewest slots
+// and is not blocked, the first one from q.next on a tie, or nil. It stops
+// at a partition holding none. Caller holds l.mu.
+//
+// ponytail: one pass over the ring per grant, so O(partitions with
+// waiters), at most MaxQueue; the flood case has a handful. A heap keyed
+// on slots held if many-path floods show up in the limiter benchmark.
+func (l *Limiter) leastLoaded(q *fq) *pq {
+	var best *pq
+	n := len(q.ring)
+	for i := range n {
+		p := q.ring[(q.next+i)%n]
+		if p == nil || l.partBlocked(p.part) {
+			continue
+		}
+		if best == nil || l.byPart[p.part] < l.byPart[best.part] {
+			best = p
+			if l.byPart[p.part] == 0 {
+				break
+			}
+		}
 	}
+	return best
+}
+
+// partBlocked reports whether no waiter of part can run because the
+// partition is at its cap and may not borrow past it (FR-LIM-3). Caller
+// holds l.mu.
+func (l *Limiter) partBlocked(part uint64) bool {
+	if l.byPart[part] < l.capFor(part) {
+		return false
+	}
+	if _, thr := l.throttled[part]; thr || l.cfg.Headroom <= 0 {
+		return true
+	}
+	return l.inflight >= l.limit()-l.cfg.Reserve-l.cfg.Headroom
+}
+
+// grantOne grants the first waiter of p that can run, if any, and reports
+// whether it did. Caller holds l.mu.
+func (l *Limiter) grantOne(q *fq, p *pq) bool {
+	for i, w := range p.ws {
+		if w.gone {
+			continue
+		}
+		ok, borrow := l.canRun(w.class, w.over, w.part, w.host)
+		if !ok {
+			continue
+		}
+		l.hold(w.part, w.host, borrow)
+		w.granted, w.borrow = true, borrow
+		close(w.ready)
+		if i > 0 {
+			q.remove(w) // taken out like a waiter that left
+			return true
+		}
+		// The head: drop it and any dead entries behind it.
+		j := 1
+		for j < len(p.ws) && p.ws[j].gone {
+			j++
+		}
+		clear(p.ws[:j])
+		p.ws = p.ws[j:]
+		p.live--
+		q.n--
+		if p.live == 0 {
+			q.drop(p)
+		}
+		return true
+	}
+	return false
 }

@@ -8,9 +8,16 @@ on:
 permissions:
   contents: read
 
+# A new push to a pull request cancels the run it replaces; runs on main
+# always finish.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   check-go:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -41,6 +48,43 @@ jobs:
           GOOS=wasip1 GOARCH=wasm go vet ./...
       - name: govulncheck
         run: make vuln
+
+  # What make check on one linux/amd64 runner cannot see: other operating
+  # systems, a 32-bit run (atomic alignment, int overflow), the files behind
+  # the load and integration tags, and statement coverage against a floor
+  # (docs/07 §11).
+  portability:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: "1.27"
+          check-latest: true # the runner cache can hold an older patch with known vulnerabilities
+          cache: true
+          cache-dependency-path: |
+            go.mod
+            **/go.sum
+      - name: compile for darwin and windows, tests included
+        run: |
+          for goos in darwin windows; do
+            GOOS=$goos go vet ./...
+          done
+      - name: tests on 386
+        run: GOARCH=386 go test -short ./...
+      - name: compile the load and integration tagged files
+        run: |
+          go vet -tags load ./...
+          go vet -tags integration ./...
+      - name: coverage
+        env:
+          COVER_FLOOR: "90" # percent of statements over the root module; 94.1 on 2026-12-19
+        run: |
+          go test -coverprofile=cover.out ./...
+          total=$(go tool cover -func=cover.out | awk '/^total:/ { sub("%", "", $3); print $3 }')
+          echo "statement coverage: $total% (floor $COVER_FLOOR%)" | tee -a "$GITHUB_STEP_SUMMARY"
+          awk -v t="$total" -v f="$COVER_FLOOR" 'BEGIN { exit !(t + 0 >= f + 0) }'
 
   # P2-01c: catches Caddy API drift (docs/08 §9). The pinned entry is the
   # required gate (v2.11.7, the version docs/08 §7 and §11 were verified
@@ -191,6 +235,7 @@ jobs:
           STORM_ID: ${{ job.services.valkey-storm.id }}
         run: |
           docker exec "$MAIN_ID" valkey-cli config set maxmemory-policy volatile-lfu
+          docker exec "$MAIN_ID" valkey-cli config set maxmemory 512mb
           docker exec "$STORM_ID" valkey-cli config set maxmemory-policy volatile-lfu
           docker exec "$STORM_ID" valkey-cli config set maxmemory 16mb
       # 05 §7 (Replication): HardEpochWait must wait for a replica, and the
@@ -203,7 +248,8 @@ jobs:
           IMAGE: valkey/valkey:${{ matrix.valkey }}
         run: |
           docker run -d --name valkey-replica --network "$NET" -p 6381:6379 "$IMAGE" \
-            valkey-server --replicaof valkey 6379 --enable-debug-command yes
+            valkey-server --replicaof valkey 6379 --enable-debug-command yes \
+            --maxmemory 512mb --maxmemory-policy volatile-lfu
           for i in $(seq 30); do docker exec valkey-replica valkey-cli ping && exit 0; sleep 1; done
           exit 1
       - name: integration tests
@@ -217,7 +263,7 @@ jobs:
   # matrix holds.
   check:
     if: always()
-    needs: [check-go, caddy-build, valkey]
+    needs: [check-go, portability, caddy-build, valkey]
     runs-on: ubuntu-latest
     steps:
-      - run: test "${{ needs.check-go.result }}" = success -a "${{ needs.caddy-build.result }}" = success -a "${{ needs.valkey.result }}" = success
+      - run: test "${{ needs.check-go.result }}" = success -a "${{ needs.portability.result }}" = success -a "${{ needs.caddy-build.result }}" = success -a "${{ needs.valkey.result }}" = success

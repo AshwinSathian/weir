@@ -1,6 +1,6 @@
 # Runbook
 
-Updated: 2026-10-22
+Updated: 2026-12-19
 
 For the person running Weir in front of an origin. It covers first deployment, the signals to watch and what to do when each one fires. Setting names are in [01 §6](01-technical-spec.md); the reasoning behind the defaults is in [06](06-threat-model.md). This is not a design document: when it disagrees with 01 to 07, they win.
 
@@ -38,6 +38,8 @@ With `observe/prom` (a separate module):
 Labelled series appear on their first event, so alert on `absent()` as well as `rate()`. Without Prometheus, implement `weir.Observer` (it runs on the request path: keep `Observe` fast) and poll `Engine.Stats()` for in-flight, queued, breaker state and store bytes. Request-derived strings such as `Event.Partition` are never metric labels.
 
 ## 3. Alerts worth having
+
+Two files in `observe/prom` put this section into practice. `alerts.yml` holds Prometheus rules for each bullet below, plus origin gateway failures, store errors, miss-rate anomalies and absent metrics; load it with `rule_files` and check it with `promtool check rules`. `dashboard.json` is a Grafana dashboard over the same metrics (hit ratio, outcomes, origin fetches and their p50 and p99 to headers, limiter, shedding, breaker, stale serving, coalescing, store, purges), with `job` and `instance` variables; import it through Grafana's dashboard import. Both use only the metric names in section 2. Their thresholds are starting points: a site with little traffic needs longer `for` windows.
 
 - The breaker is open for more than a few minutes (`weir_breaker_state == 2`).
 - `weir_shed_total` is nonzero for more than a minute: the origin cannot keep up, or `MaxConcurrent` is set too low for it.
@@ -324,7 +326,7 @@ example.com {
 
 ### 8.2 Eviction policy
 
-The server's `maxmemory-policy` must be `volatile-lfu` (recommended), another `volatile-*` or `noeviction`. Every entry has a TTL, so a `volatile-*` policy evicts entries only. `allkeys-*` could evict an epoch key, and a lost epoch is a purge that silently did not happen (T-29). The store checks the policy on connect, on every node the client knows, and stays unavailable (the store breaker opens, requests go to the origin) on `allkeys-*`.
+The server's `maxmemory-policy` must be `volatile-lfu` (recommended), another `volatile-*` or `noeviction`. Every entry has a TTL, so a `volatile-*` policy evicts entries only. `allkeys-*` could evict an epoch key, and a lost epoch is a purge that silently did not happen (T-29). The store checks the policy on connect, on every node the client knows, and stays unavailable (the store breaker opens, requests go to the origin) on `allkeys-*` or on `maxmemory 0`. Set `maxmemory` to what the server may hold for the cache; without it nothing but entry TTLs bounds the keyspace.
 
 `skip_policy_check` turns the check off. It is for managed services that disable `CONFIG`. If you set it, you own the guarantee: set the policy in the provider's console and verify it there, because Weir can no longer notice a wrong one.
 
@@ -368,4 +370,4 @@ A node closes its store when Caddy stops it, and it does not touch other nodes' 
 1. `caddy validate` on every node's config, with the caution from 7.8 step 1: validate provisions the store, and when the `forward` block changed it runs the key-generation check against the server it can reach and writes the purge, so validate against a scratch Valkey. The connection itself is lazy: a wrong address passes validation and shows up as an open breaker (8.7), so also run the next step.
 2. On a new cache, wait 3 s after the first request (8.3). Then request a URL once through node A; the store write happens after the response, so repeat until A shows `Cache-Status: Weir; hit`, and only then request it through node B. B shows `hit` too.
 3. A purge on node A (7.7), then a request through node B showing `fwd=stale` or `fwd=uri-miss`.
-4. `CONFIG GET maxmemory-policy` on the server shows a `volatile-*` policy or `noeviction`.
+4. `CONFIG GET maxmemory-policy` on the server shows a `volatile-*` policy or `noeviction`, and `CONFIG GET maxmemory` a value above 0.

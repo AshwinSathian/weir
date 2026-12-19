@@ -52,7 +52,7 @@ release-check:
 release-smoke:
 	@scripts/release-smoke.sh $(VERSION)
 
-## test-valkey: integration tests (store/valkey, and the two-node and key-generation Caddy tests in caddy/) against a real server (WEIR_VALKEY_ADDR, default 127.0.0.1:6379; start Valkey with --maxmemory-policy volatile-lfu; WEIR_VALKEY_STORM_ADDR, a throwaway server with --maxmemory 16mb, enables the eviction storm; WEIR_VALKEY_REPLICA_ADDR, a replica of the first started with --enable-debug-command yes, enables the replication tests)
+## test-valkey: integration tests (store/valkey, and the two-node and key-generation Caddy tests in caddy/) against a real server (WEIR_VALKEY_ADDR, default 127.0.0.1:6379; start Valkey with --maxmemory-policy volatile-lfu --maxmemory 512mb; WEIR_VALKEY_STORM_ADDR, a throwaway server with --maxmemory 16mb, enables the eviction storm; WEIR_VALKEY_REPLICA_ADDR, a replica of the first started with --enable-debug-command yes, enables the replication tests)
 test-valkey:
 	cd store/valkey && GOWORK=off go vet -tags integration ./...
 	cd store/valkey && GOWORK=off WEIR_VALKEY_ADDR=$${WEIR_VALKEY_ADDR:-127.0.0.1:6379} WEIR_VALKEY_STORM_ADDR=$${WEIR_VALKEY_STORM_ADDR:-} go test -race -tags integration -count=1 ./...
@@ -106,7 +106,7 @@ vuln:
 
 ## card ID=P0-02: print one task card; next: print the next open card
 card:
-	@scripts/card.sh $(ID)
+	@scripts/card.sh "$$ID" # read from the environment, never re-parsed as shell (make exports command-line variables)
 
 next:
 	@scripts/card.sh next

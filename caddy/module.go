@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"runtime/debug"
@@ -292,7 +293,7 @@ func (h *Handler) Cleanup() error {
 }
 
 // ServeHTTP implements caddyhttp.MiddlewareHandler (08 §4). CONNECT and
-// upgrades go to next without touching the engine (FR-UPG-1). Engine errors
+// WebSocket upgrades go to next without touching the engine (FR-UPG-1). Engine errors
 // come back as caddyhttp errors so the operator's handle_errors routes run
 // (D34).
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler) error {
@@ -310,10 +311,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 		// Fields next set with its error (Allow on a 405, WWW-Authenticate,
 		// Retry-After) survive the handle_errors route, as headers on w do
 		// (08 §11). The representation fields describe the empty body, not
-		// the page handle_errors writes, so they stay behind.
-		for k, v := range resp.Header {
+		// the page handle_errors writes, so they stay behind, and so do
+		// hop-by-hop fields, which describe next's connection (ADP-14).
+		hdr := maps.Clone(resp.Header)
+		keys.DropHopByHop(hdr, resp.Header["Connection"])
+		for k, v := range hdr {
 			switch k {
-			case nextStatusField, "Content-Length", "Content-Type", "Content-Encoding", "Etag", "Last-Modified", "Cache-Control":
+			case nextStatusField, "Content-Length", "Content-Type", "Content-Encoding", "Etag", "Last-Modified", "Cache-Control", "Trailer":
 			default:
 				w.Header()[k] = v
 			}
@@ -324,7 +328,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyht
 	// timeout: closing the body ends the blocked read.
 	stop := context.AfterFunc(r.Context(), func() { _ = resp.Body.Close() })
 	defer stop()
-	_ = weirhttp.WriteResponse(w, resp) // the client is gone; nothing left to tell it
+	if err := weirhttp.WriteResponse(w, resp); err != nil {
+		weirhttp.AbortIfLive(r) // a truncated body must not look complete (D-R7)
+	}
 	return nil
 }
 
@@ -353,7 +359,10 @@ func requestFor(r *http.Request) *weir.Request {
 func serveError(w http.ResponseWriter, err error) error {
 	code := weir.StatusCode(err)
 	if code == 499 {
-		return nil // the client is gone: no response, no handle_errors route
+		// The client is gone: no handle_errors route, but the access log
+		// records the disconnect, as Caddy's reverse_proxy does.
+		w.WriteHeader(code)
+		return nil
 	}
 	if d, ok := weir.RetryAfter(err); ok {
 		w.Header().Set("Retry-After", strconv.FormatInt(int64(d/time.Second), 10))

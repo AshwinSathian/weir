@@ -286,10 +286,12 @@ func TestSWRServesAndRefreshesOnce(t *testing.T) {
 	})
 }
 
-// FR-STL-1, FR-SRV-5, FR-SRV-6, T-7, T-8, T-31, FR-SRV-8: an Authorization or no-store request gets
-// the stale entry but starts no refresh; a client no-cache honored under
-// HonorRevalidation validates in the foreground instead. Only-if-cached
-// and Range requests are answered from the stale entry.
+// FR-STL-1, FR-SRV-5, FR-SRV-6, T-7, T-8, T-31, FR-SRV-8, D-R2: an
+// Authorization request may not start a background refresh, so it
+// validates in the foreground (RFC 5861 §3 serves stale only while a
+// revalidation runs); a client no-cache honored under HonorRevalidation does
+// the same. Only-if-cached and Range requests are answered from the stale
+// entry.
 func TestSWRGates(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -298,8 +300,10 @@ func TestSWRGates(t *testing.T) {
 		body  string
 		calls int
 	}{
-		{name: "authorization request serves stale without refresh", hdr: []string{"Authorization", "Bearer x"}, body: "a", calls: 1},
-		{name: "no-store request serves stale without refresh", hdr: []string{"Cache-Control", "no-store"}, body: "a", calls: 1},
+		{name: "authorization request validates in the foreground", hdr: []string{"Authorization", "Bearer x"}, body: "b", calls: 2},
+		// Any client can send no-store, so it does not buy a fetch of its own:
+		// it is served stale and starts no refresh, as in v1.2.
+		{name: "no-store request is served stale without a refresh", hdr: []string{"Cache-Control", "no-store"}, body: "a", calls: 1},
 		{name: "honored no-cache fetches in the foreground", hdr: []string{"Cache-Control", "no-cache"}, honor: true, body: "b", calls: 2},
 		{name: "only-if-cached serves stale and refreshes", hdr: []string{"Cache-Control", "only-if-cached"}, body: "a", calls: 2},
 		{name: "range request serves the stale entry and refreshes without range", hdr: []string{"Range", "bytes=0-0"}, body: "a", calls: 2},
@@ -414,7 +418,7 @@ func TestSWRRefreshDroppedOnClose(t *testing.T) {
 	})
 }
 
-// FR-STL-1, FR-LIM-4, CMP-F6: every stale entry served under
+// FR-STL-1, FR-LIM-4, CMP-F6, T-20: every stale entry served under
 // stale-while-revalidate is refreshed, however many go stale at once. The
 // refreshes wait for slots outside the foreground reserve; none is dropped
 // for arriving in a burst, and a second request is not needed to start one.
@@ -474,7 +478,7 @@ func TestOwedRefreshesAllRun(t *testing.T) {
 	})
 }
 
-// FR-LIM-4, FR-WRM-1: a refresh waiting for a slot holds no flight. A
+// FR-LIM-4, FR-WRM-1, T-20: a refresh waiting for a slot holds no flight. A
 // request that needs the origin for the same key takes a reserved slot and
 // is answered while the refresh still waits, and the refresh, granted later,
 // finds the entry fresh and sends nothing. Repeated stale hits queue one
@@ -612,6 +616,32 @@ func TestOwedRefreshJoinsBreakerRamp(t *testing.T) {
 		}
 		if n := obs.count("refresh-dropped/circuit-open"); n != 0 {
 			t.Fatalf("%d refreshes dropped for the breaker during the ramp", n)
+		}
+	})
+}
+
+// FR-STL-1, D-R2: an Authorization request inside the stale-while-revalidate
+// window validates in the foreground; when that validation fails it still
+// gets the stale entry, as it did before v1.3, not the origin's error.
+func TestSWRAuthorizedFallsBackToStale(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		o := testorigin.NewChecked(t, 64, 16)
+		fill := swr("a")
+		fill.Header.Set("Cache-Control", "public, max-age=60, stale-while-revalidate=30")
+		o.Default(fill)
+		cfg := cacheCfg
+		cfg.Freshness.NoEarlyRefresh = true
+		e := newEngine(t, cfg)
+		defer closeEngine(t, e)
+
+		serve(t, e, getReq("/k"), o)
+		o.SetDown(true)
+		time.Sleep(70 * time.Second)
+		req := getReq("/k")
+		req.Header.Set("Authorization", "Bearer x")
+		resp, body := serve(t, e, req, o)
+		if body != "a" || !resp.Cache.Hit {
+			t.Fatalf("body %q hit %v, want the stale entry", body, resp.Cache.Hit)
 		}
 	})
 }

@@ -168,7 +168,7 @@ func gcPhase(t *testing.T, n, rps int, d time.Duration) gcResult {
 	cy0, sb := readCycles(), readGC()
 	stop = make(chan struct{})
 	time.AfterFunc(dur(60*time.Second, 8*time.Second), func() { close(stop) })
-	closedLoop(64, stop, func(r *rand.Rand, h *hist) { serveOnce(e, org, paths[r.IntN(n)], "", nil, &sat) })
+	closedLoop(64, stop, func(r *rand.Rand, _ *hist) { serveOnce(e, org, paths[r.IntN(n)], "", nil, &sat) })
 	sa := readGC()
 	cy1 := readCycles()
 	runtime.ReadMemStats(&ms3)

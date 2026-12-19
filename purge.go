@@ -23,8 +23,8 @@ import (
 // request cannot force a whole group to revalidate before it is served
 // (T-28). A field that does not parse or exceeds Limits invalidates no
 // group; each is reported as EvPurge{group-invalid} and the first is logged.
-// A failed write is ignored: the client's response does not depend on it,
-// and the memory store fails only once closed.
+// A failed write is kept and retried (storeGuard.invalidateEpoch, D-R3):
+// the client's response does not depend on it, but every later lookup does.
 func (e *Engine) invalidate(ctx context.Context, c *keys.Classified, resp *Response) {
 	ctx = context.WithoutCancel(ctx) // the response is already on its way to the client
 	// The epoch time is read before any target is checked for a record
@@ -35,7 +35,7 @@ func (e *Engine) invalidate(ctx context.Context, c *keys.Classified, resp *Respo
 	// key. It passed validation, so the error is unreachable; it fails closed.
 	if kc, err := keys.Classify(&keys.Request{Method: http.MethodGet, Scheme: c.Forwarded.Scheme, Host: c.Forwarded.Host,
 		Path: c.Forwarded.Path, RawQuery: c.Forwarded.RawQuery}, &e.kcfgPurge); err != nil || e.needsEpoch(ctx, kc.Primary) {
-		_ = e.sg.setEpoch(ctx, c.URITag(), ep)
+		e.sg.invalidateEpoch(ctx, c.URITag(), ep)
 	}
 	base, err := url.ParseRequestURI(c.Forwarded.Path) // Path is escaped; relative references resolve against it
 	if err != nil {
@@ -44,7 +44,7 @@ func (e *Engine) invalidate(ctx context.Context, c *keys.Classified, resp *Respo
 	base.Scheme, base.Host = c.Forwarded.Scheme, c.Forwarded.Host
 	for _, name := range [...]string{"Location", "Content-Location"} {
 		if kc, ok := e.sameOrigin(c, base, resp.Header.Get(name)); ok && e.needsEpoch(ctx, kc.Primary) {
-			_ = e.sg.setEpoch(ctx, kc.URITag(), ep)
+			e.sg.invalidateEpoch(ctx, kc.URITag(), ep)
 		}
 	}
 	if e.cfg.CacheGroups.Ignore {
@@ -66,7 +66,7 @@ func (e *Engine) invalidate(ctx context.Context, c *keys.Classified, resp *Respo
 	}
 	ep.Mode = store.EpochSoft
 	for _, g := range groups {
-		_ = e.sg.setEpoch(ctx, keys.TagGroup(c.Origin, g), ep)
+		e.sg.invalidateEpoch(ctx, keys.TagGroup(c.Origin, g), ep)
 	}
 	// Status is the number of group epochs, so an exporter can see a
 	// response-driven flood of them (T-23).
@@ -157,7 +157,7 @@ func (e *Engine) Purge(ctx context.Context, p Purge) error {
 		return &RequestError{Reason: "purge-eager"} // FR-PRG-8
 	}
 	// Sized by the operator's own call, not by request input (P5).
-	tags := make([]store.Tag, 0, 1+len(p.URLs)+len(p.Groups))
+	tags := make([]store.Tag, 0, 1+2*len(p.URLs)+len(p.Groups))
 	if p.All {
 		tags = append(tags, keys.TagGlobal()) // FR-PRG-5
 	}
@@ -167,6 +167,13 @@ func (e *Engine) Purge(ctx context.Context, p Purge) error {
 			return fmt.Errorf("%w: purge url %d", err, i) // the index, never the URL's text
 		}
 		tags = append(tags, kc.URITag())
+		if kc.TagQuery == "" {
+			// D-R10: a URL without a query also purges every spelling and
+			// query of its path ("/article/", "//article", "/%61rticle",
+			// "/article?ref=x"). With a query only that URI is purged, so
+			// "/search?q=a" does not empty every search.
+			tags = append(tags, kc.PathTag())
+		}
 	}
 	if len(p.Groups) > 0 || p.Origin != "" { // an Origin nothing uses is still checked
 		kc, err := e.classifyURL(p.Origin, true)
@@ -181,7 +188,9 @@ func (e *Engine) Purge(ctx context.Context, p Purge) error {
 		}
 	}
 	if len(tags) == 0 {
-		return nil
+		// A Purge that names nothing used to succeed silently; an operator
+		// tool that dropped its arguments looked like it had purged.
+		return &RequestError{Reason: "purge-empty"}
 	}
 	ep := store.Epoch{At: time.Now(), Mode: mode}
 	for i, t := range tags {

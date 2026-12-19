@@ -39,7 +39,7 @@ func TestRestartKeepsCacheWarmWhenAsked(t *testing.T) {
 			}
 
 			e, m = start()
-			defer m.Close() //nolint:errcheck // the test is over
+			defer m.Close()
 			defer closeEngine(t, e)
 			resp, body := serve(t, e, getReq("/a"), o)
 			if body != "page" {

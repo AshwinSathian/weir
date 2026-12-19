@@ -79,33 +79,42 @@ type Entry struct {
 	Expires time.Time // absolute retention deadline; the store drops the record after this
 }
 
-// Size constants (04 §2). entryOverhead is the fixed per-record charge,
-// covering the struct and store bookkeeping; variantRefSize is one VariantRef
-// (a 32-byte Key and a 24-byte time.Time). The other two are what a header
-// costs in memory beyond its bytes on a 64-bit platform: stringOverhead is a
-// string header, charged per header value and per vary name, and
-// headerNameOverhead is a map slot (a string header for the name, a slice
-// header for its values, and the map's own bookkeeping). T-21: without them
-// a response made of thousands of one-byte values took about 16 times the
-// memory it was charged for.
+// Size constants (04 §2). entryOverhead is the fixed per-record charge: the
+// Entry struct (384 bytes in its size class), the memory store's node and
+// index slot, and the tag slice. headerMapOverhead is a non-empty header
+// map's fixed part (the map header and its first group of slots).
+// variantRefSize is one VariantRef (a 32-byte Key and a 24-byte time.Time).
+// The other two are what a header costs in memory beyond its bytes on a
+// 64-bit platform: stringOverhead is a string header, charged per header
+// value and per vary name, and headerNameOverhead is a map slot (a string
+// header for the name, a slice header for its values). T-21: without them a
+// response made of thousands of one-byte values took about 16 times the
+// memory it was charged for. NFR-3: the fixed parts were measured with
+// store/memory's TestSizeTracksHeap; with 256 and no map charge a 100-byte
+// response held 2.5 times the bytes it was charged.
 const (
-	entryOverhead      = 256
+	entryOverhead      = 640
+	headerMapOverhead  = 320
 	variantRefSize     = 56
 	stringOverhead     = 16
 	headerNameOverhead = 48
 )
 
-// Size returns the bytes a byte-weighted store accounts for e: len(Body) +
-// header bytes + 48 per header name + 16 per header value + vary name bytes
-// + 16 per vary name + 32 per tag + 56 per variant ref + 256 (04 §2). Header
-// bytes are the name and the value for every value. Vary specs carry no
-// body, so their name and ref bytes must count or the store's byte bound
-// undercounts them (NFR-3).
+// Size returns the bytes a byte-weighted store accounts for e: cap(Body) +
+// header bytes + 320 for a non-empty header map + 48 per header name + 16
+// per header value + vary name bytes + 16 per vary name + 32 per tag + 56
+// per variant ref + 640 (04 §2). Header bytes are the name and the value for
+// every value. The body counts by capacity: spare capacity is memory the
+// record holds. Vary specs carry no body, so their name and ref bytes must
+// count or the store's byte bound undercounts them (NFR-3).
 func (e *Entry) Size() int64 {
-	n := int64(len(e.Body)) + int64(len(e.Tags))*int64(len(Tag{})) +
+	n := int64(cap(e.Body)) + int64(len(e.Tags))*int64(len(Tag{})) +
 		int64(len(e.Variants))*variantRefSize + entryOverhead
 	for _, name := range e.VaryNames {
 		n += int64(len(name)) + stringOverhead
+	}
+	if len(e.Header) > 0 {
+		n += headerMapOverhead
 	}
 	for name, vals := range e.Header {
 		n += headerNameOverhead

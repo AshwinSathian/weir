@@ -44,11 +44,11 @@ func (s *Store) SetEpoch(ctx context.Context, t store.Tag, ep store.Epoch) error
 	}
 	args := s.writeArgs(ep.Mode, global, t, ep.At, false)
 	if ep.Mode == store.EpochHard && s.cfg.HardEpochWait > 0 {
-		// The replica count is not checked. WAIT returns early only once a
-		// replica has acknowledged; with none (single node, replica down) it
-		// blocks for the whole HardEpochWait, so each hard write then costs
-		// that long. That is the price of the option, which is off by
-		// default (05 §7, Replication).
+		// WAIT returns early only once a replica has acknowledged; with none
+		// (single node, replica down) it blocks for the whole HardEpochWait
+		// and the write fails with errNoReplicaAck, so Purge reports a purge
+		// that a failover could lose. The option is off by default (05 §7,
+		// Replication).
 		return s.retryOnce(ctx, func() error {
 			return cl.evalWriteWait(ctx, s.ekeys, args, 1, s.cfg.HardEpochWait.Milliseconds())
 		})
@@ -73,9 +73,11 @@ func (s *Store) retryOnce(ctx context.Context, f func() error) error {
 }
 
 // isNetworkError reports an error worth one retry: not a server reply, not a
-// context ending, not a closing client.
+// context ending, not a closing client. Not a missing replica
+// acknowledgement either: the write landed on the primary, and a second
+// WAIT that outlasts a slow replica would report it as replicated (STO-13).
 func isNetworkError(err error) bool {
-	if err == nil || errors.Is(err, errSeedChanged) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, valkey.ErrClosing) {
+	if err == nil || errors.Is(err, errSeedChanged) || errors.Is(err, errNoReplicaAck) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, valkey.ErrClosing) {
 		return false
 	}
 	_, server := valkey.IsValkeyErr(err)

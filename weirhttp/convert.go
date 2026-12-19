@@ -70,16 +70,16 @@ func RequestFrom(r *http.Request) *weir.Request {
 // for that response (FR-TMO-2).
 func WriteResponse(w http.ResponseWriter, resp *weir.Response) error {
 	defer resp.Body.Close()
-	// A shallow copy: the map is this call's, the value slices are still the
-	// response's, and for a hit the stored entry's. That is safe because
-	// stored slices are clipped (04 §6.10), so a later Add on w.Header()
-	// allocates instead of writing into them, and Set and Del touch only the
-	// map. A deep copy cost one more allocation and a copy of every value on
-	// each response. Hop-by-hop fields the response still carries are
-	// dropped (RFC 9110 §7.6.1).
-	h := maps.Clone(resp.Header)
+	// The value slices are copied by reference into w.Header(), and for a
+	// hit they are the stored entry's. That is safe because stored slices
+	// are clipped (04 §6.10), so a later Add on w.Header() allocates instead
+	// of writing into them, and Set and Del touch only the map. Hop-by-hop
+	// fields the response still carries are dropped from w.Header(), which
+	// is this response's; resp.Header is left alone. Before, a second clone
+	// of the map cost 2 to 4 allocations on every hit (review PERF-5).
+	h := w.Header()
+	maps.Copy(h, resp.Header)
 	keys.DropHopByHop(h, resp.Header["Connection"])
-	maps.Copy(w.Header(), h)
 	w.WriteHeader(resp.StatusCode)
 	// FR-TMO-2, T-18: a body still streaming from the origin holds the origin
 	// connection, so a client that stops reading must not hold the write
@@ -157,11 +157,14 @@ func streamsToClient(h http.Header) bool {
 }
 
 // WriteError writes the status that weir.StatusCode maps err to, with
-// Retry-After when weir.RetryAfter has a hint. It writes nothing when the
-// client has gone away (status 499).
+// Retry-After when weir.RetryAfter has a hint. When the client has gone away
+// it writes the bare status 499 and no body, so access logs record the
+// disconnect instead of a 200 net/http would otherwise send (Caddy's
+// reverse_proxy does the same).
 func WriteError(w http.ResponseWriter, err error) {
 	code := weir.StatusCode(err)
 	if code == 499 {
+		w.WriteHeader(code)
 		return
 	}
 	if d, ok := weir.RetryAfter(err); ok {

@@ -51,6 +51,12 @@ func chainWarnings(route []caddyhttp.MiddlewareHandler, self *Handler) []string 
 			out = append(out, placeholderWarnings(self, ops)...)
 		case *headers.Handler:
 			out = append(out, placeholderWarnings(self, x.Request)...)
+		case *Handler:
+			// ADP-14: the inner engine becomes the outer one's origin, so
+			// responses are cached, limited and broken twice and the inner
+			// Cache-Status is stored by the outer cache.
+			out = append(out, fmt.Sprintf("weir %q: another weir handler (%q) runs after it in the same route; "+
+				"the inner cache becomes the outer one's origin. Use one weir per route (docs/08 §4)", self.Name, x.Name))
 		}
 	}
 	return out

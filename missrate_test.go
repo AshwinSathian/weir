@@ -498,8 +498,9 @@ func TestMissRateCountsOwnFetchesOnly(t *testing.T) {
 	})
 	run("requests the open breaker refused are not counted", 0, func(t *testing.T, e *weir.Engine, o *testorigin.Origin) {
 		o.Route("/down", testorigin.Behavior{Err: errors.New("boom")})
-		for i := range 40 { // opens the breaker: 20 requests, half failed (FR-CB-1)
-			_, _ = e.Serve(t.Context(), floodReq("/down", i), o)
+		o.Route("/down2", testorigin.Behavior{Err: errors.New("boom")})
+		for i := range 40 { // two failing partitions open the breaker for all (FR-CB-1, FR-CB-2)
+			_, _ = e.Serve(t.Context(), floodReq([]string{"/down", "/down2"}[i%2], i), o)
 		}
 		for i := range n {
 			if _, err := e.Serve(t.Context(), floodReq("/victim", i), o); !errors.Is(err, weir.ErrCircuitOpen) {
@@ -563,6 +564,7 @@ func TestThrottledPartitionReturnsProbe(t *testing.T) {
 		o := testorigin.NewChecked(t, 64, 32)
 		o.Default(cacheable("v"))
 		o.Route("/down", ccBehavior(http.StatusServiceUnavailable, "", "down"))
+		o.Route("/down2", ccBehavior(http.StatusServiceUnavailable, "", "down"))
 		held := cacheable("held")
 		held.Gate = gate
 		cfg := cacheCfg
@@ -576,8 +578,8 @@ func TestThrottledPartitionReturnsProbe(t *testing.T) {
 		slow := serveAsync(t.Context(), e, floodReq("/p", 0), o) // holds /p's slot
 		synctest.Wait()
 		o.Route("/p", cacheable("v"))
-		for i := range 30 {
-			if _, _, err := serveResult(t, e, floodReq("/down", i), o); err != nil && !errors.Is(err, weir.ErrCircuitOpen) {
+		for i := range 30 { // two failing partitions: open for all (FR-CB-2)
+			if _, _, err := serveResult(t, e, floodReq([]string{"/down", "/down2"}[i%2], i), o); err != nil && !errors.Is(err, weir.ErrCircuitOpen) {
 				t.Fatalf("failure %d: %v", i, err)
 			}
 		}

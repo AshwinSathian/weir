@@ -274,7 +274,7 @@ var probes = []probe{
 		return unsafeIf(strings.Contains(v.Body, "/admin"), "the victim was served the page the attacker's header chose", "the victim got its own page")
 	}},
 	{name: "fat-get", attack: func(ctx context.Context, c *http.Client, url string) exchange {
-		req, err := http.NewRequest(http.MethodGet, url, strings.NewReader("evil")) //nolint:noctx // do attaches the context
+		req, err := http.NewRequest(http.MethodGet, url, strings.NewReader("evil"))
 		if err != nil {
 			return exchange{Body: "error: " + err.Error()}
 		}

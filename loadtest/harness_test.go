@@ -82,7 +82,10 @@ func (o *capOrigin) Fetch(ctx context.Context, req *weir.Request) (*weir.Respons
 		return nil, ctx.Err()
 	}
 	svc := o.service(req.Path)
-	for old := o.maxSvc.Load(); int64(svc) > old && !o.maxSvc.CompareAndSwap(old, int64(svc)); old = o.maxSvc.Load() {
+	for old := o.maxSvc.Load(); int64(svc) > old; old = o.maxSvc.Load() {
+		if o.maxSvc.CompareAndSwap(old, int64(svc)) {
+			break
+		}
 	}
 	t := time.NewTimer(svc)
 	defer t.Stop()
@@ -165,8 +168,8 @@ func (h *hist) quantile(q float64) time.Duration {
 
 // counters tallies Serve outcomes for one phase.
 type counters struct {
-	total, hits, stale, errs, shed, dropped, offered atomic.Int64
-	statuses                                         [6]atomic.Int64 // by status/100
+	total, hits, stale, errs, dropped, offered atomic.Int64
+	statuses                                   [6]atomic.Int64 // by status/100
 }
 
 // serveOnce runs one request and records its latency and outcome. The body
@@ -335,12 +338,6 @@ func (s *sampler) peakCalls() int64 {
 		return 0
 	}
 	return slices.Max(s.calls)
-}
-
-func (s *sampler) sawBreaker(st weir.BreakerState) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return slices.Contains(s.states, st)
 }
 
 // settle fails the test unless the goroutine count returns to base ±10

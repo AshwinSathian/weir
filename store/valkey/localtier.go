@@ -43,8 +43,39 @@ type localTier struct {
 	// writes counts this node's record writes and deletes, striped by the
 	// key's first byte, so a Get that read the server before one of them
 	// does not put back the older copy, and a write to one key rarely holds
-	// back the copies of others.
+	// back the copies of others. A write counts once before its server call
+	// and once after, under stripe, so a Get that began while the call was
+	// on the wire cannot fill either (STO-8).
 	writes [256]atomic.Uint64
+	stripe [256]sync.Mutex
+}
+
+// begin counts a write or delete of k before its server call.
+func (l *localTier) begin(k store.Key) { l.writes[k[0]].Add(1) }
+
+// finish counts the write again once the server answered and leaves e as
+// the local copy (nil: none).
+func (l *localTier) finish(ctx context.Context, k store.Key, e *store.Entry) {
+	mu := &l.stripe[k[0]]
+	mu.Lock()
+	defer mu.Unlock()
+	l.writes[k[0]].Add(1)
+	if e != nil {
+		_ = l.m.Set(ctx, k, e)
+	} else {
+		_ = l.m.Delete(ctx, k)
+	}
+}
+
+// fill copies e, read from the server, to the tier unless a write or delete
+// of k's stripe began since the read was sent (writes was then seen).
+func (l *localTier) fill(ctx context.Context, k store.Key, seen uint64, e *store.Entry) {
+	mu := &l.stripe[k[0]]
+	mu.Lock()
+	defer mu.Unlock()
+	if l.writes[k[0]].Load() == seen {
+		_ = l.m.Set(ctx, k, e)
+	}
 }
 
 type epochAnswer struct {
@@ -76,7 +107,7 @@ func (l *localTier) answerKey(tags, shared []store.Tag, since time.Time) uint64 
 		_, _ = h.Write(t[:])
 	}
 	var b [8]byte
-	binary.LittleEndian.PutUint64(b[:], uint64(since.UnixNano())) //nolint:gosec // bits, not a quantity
+	binary.LittleEndian.PutUint64(b[:], uint64(since.UnixNano()))
 	_, _ = h.Write(b[:])
 	return h.Sum64()
 }

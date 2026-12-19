@@ -1,11 +1,8 @@
 package weir
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"io"
-	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -76,8 +73,16 @@ func (e *Engine) serve(ctx context.Context, req *Request, origin Origin, c *keys
 	if e.closed.Load() {
 		return nil, ErrClosed
 	}
-	if req == nil {
+	// Caller bugs are refused here, on the caller's goroutine: a nil ctx or
+	// origin used to panic inside an engine goroutine, where no caller can
+	// recover it, or came back as an origin failure (502).
+	switch {
+	case req == nil:
 		return nil, &RequestError{Reason: "nil-request"}
+	case ctx == nil:
+		return nil, &RequestError{Reason: "nil-context"}
+	case origin == nil:
+		return nil, &RequestError{Reason: "nil-origin"}
 	}
 	// The forwarded header is built when a path first needs it (shared):
 	// a hit reads only the key (NFR-5).
@@ -315,6 +320,9 @@ type lookupResult struct {
 	epoch    store.Epoch
 	epochOK  bool
 	fwd      FwdReason // reason to report if the request goes forward
+	// codingSpec: the primary key holds a vary spec that lists
+	// Accept-Encoding (FR-STO-14).
+	codingSpec bool
 }
 
 // lookup reads the primary key and, under a vary spec, the variant key
@@ -330,6 +338,7 @@ func (e *Engine) lookup(ctx context.Context, c *keys.Classified, now time.Time) 
 		// the origin sees (FR-KEY-7, INV-1).
 		c.Forward()
 		lk.ck = keys.VariantKey(c.Primary, rec.VaryNames, c.Forwarded.Header)
+		lk.codingSpec = slices.Contains(rec.VaryNames, "Accept-Encoding")
 		spec := rec
 		if rec, err = e.sg.get(ctx, lk.ck); err != nil || rec.Expires.Before(now) {
 			lk.fwd = FwdVaryMiss
@@ -388,6 +397,16 @@ func (e *Engine) cacheable(ctx context.Context, c *keys.Classified, origin Origi
 			forcesValidation(&c.ReqCC, httpcc.CurrentAge(lk.entry, now), -staleness) {
 			st, lk.fwd = httpcc.NeedsValidation, FwdRequest // RFC 9211 §2.2 fwd=request
 		}
+		// D-R2, RFC 5861 §3: stale is served only while a revalidation runs,
+		// and an Authorization request may not start one (the early-refresh
+		// gate, T-8, T-31), so it validates in the foreground; staleOK keeps
+		// the SWR window as its fallback if that fails. A request no-store is
+		// not included: any client can send one, and it would buy a fetch
+		// of its own past the cache. It is served stale and other traffic
+		// refreshes the entry.
+		if st == httpcc.StaleSWR && c.Authorized && !c.ReqCC.OnlyIfCached {
+			st = httpcc.NeedsValidation
+		}
 		switch st {
 		case httpcc.Fresh:
 			e.maybeEarlyRefresh(ctx, c, lk, -staleness, origin)
@@ -432,7 +451,7 @@ func (e *Engine) miss(ctx context.Context, c *keys.Classified, origin Origin, lk
 		if shed != nil {
 			fr := &flightResult{fetchResult: *shed}
 			if failed(ctx, fr) {
-				return e.onFetchError(sp, fr, false) // the stale entry, when stale-if-error permits it
+				return e.onFetchError(ctx, sp, fr, false) // the stale entry, when stale-if-error permits it
 			}
 			return nil, fr.err
 		}
@@ -476,7 +495,7 @@ func (e *Engine) fetchStored(ctx context.Context, sp *fetchSpec, origin Origin) 
 		_, stale := e.staleOK(sp, time.Now())
 		patient = !stale
 	}
-	fo := fetchOpts{buffered: !sp.lk.oversize, patient: patient}
+	fo := fetchOpts{buffered: !sp.lk.oversize, patient: patient, streamRefused: sp.lk.marker}
 	fr := &flightResult{fetchResult: e.fetch(ctx, c, origin, sp.class, fo, prior, sp.permit)}
 	if fr.notMod && e.hardPurgedSince(ctx, prior) {
 		// FR-PRG-3, FR-PRG-7: a hard purge after prior was stored makes it
@@ -513,6 +532,11 @@ func (e *Engine) fetchStored(ctx context.Context, sp *fetchSpec, origin Origin) 
 	switch {
 	case res.stream: // FR-STR-1
 		emit(e.cfg.Observer, Event{Kind: EvNotStored, Time: res.respTime, Partition: c.Partition, Reason: "stream"})
+	case res.refused != nil: // behind a marker, the headers refused storage: streamed (PERF-2)
+		emit(e.cfg.Observer, Event{Kind: EvNotStored, Time: res.respTime, Partition: c.Partition, Reason: res.refused.reason})
+		if res.refused.responseDriven { // renew the marker, as storeResponse would
+			e.setMarker(context.WithoutCancel(ctx), sp, supersedes(sp, res.resp.StatusCode, false), res.respTime, false)
+		}
 	case res.unbuffered: // fetched behind an over-size marker: nothing to store
 		emit(e.cfg.Observer, Event{Kind: EvNotStored, Time: res.respTime, Partition: c.Partition, Reason: "too-large"})
 		e.markShareable(c, fr)
@@ -531,7 +555,14 @@ func (e *Engine) fetchStored(ctx context.Context, sp *fetchSpec, origin Origin) 
 		}
 	case serverError(res.resp.StatusCode):
 		// Before Publish, so before the creator's respond writes to resp.
-		fr.errHeader = maps.Clone(res.resp.Header)
+		// FR-COA-6, T-8, D-R1: followers get what a shared cache could
+		// store: no Set-Cookie, no hop-by-hop fields, and no body when the
+		// origin said the answer is for the leader's request only.
+		fr.errHeader = storedHeader(res.resp.Header, true)
+		if cc := httpcc.ParseResponse(res.resp.Header); cc.NoStore || cc.Private {
+			fr.errPrivate = true
+			delete(fr.errHeader, "Content-Length")
+		}
 		emit(e.cfg.Observer, Event{Kind: EvNotStored, Time: res.respTime, Partition: c.Partition, Reason: "status"})
 	default:
 		fr.entry, fr.ci.Stored = e.storeResponse(ctx, c, res, sp)
@@ -556,7 +587,7 @@ func (e *Engine) markShareable(c *keys.Classified, fr *flightResult) {
 		return
 	}
 	fr.shareable, fr.shareVary = true, d.varyNames
-	fr.shareTags = []store.Tag{store.TagGlobal(), c.URITag()}
+	fr.shareTags = []store.Tag{store.TagGlobal(), c.URITag(), c.PathTag()}
 	for _, g := range d.groups {
 		fr.shareTags = append(fr.shareTags, keys.TagGroup(c.Origin, g))
 	}
@@ -575,11 +606,22 @@ func (e *Engine) respond(c *keys.Classified, fr *flightResult) *Response {
 		return e.fromEntry(c, fr.entry, time.Now(), fr.ci)
 	}
 	switch {
-	case c.Head:
-		closeBody(resp) // an over-size or event-stream body is canceled, not downloaded
+	case c.Head || !hasBody(resp.StatusCode):
+		// An over-size or event-stream body is canceled, not downloaded. A
+		// 204 or 304 that a custom Origin sent with a body loses it here,
+		// as the stored entry does (entry.go); net/http refuses to write
+		// one, which the adapters turn into a reset (RFC 9110 §15.3.5).
+		closeBody(resp)
 		resp.Body = http.NoBody
 	case !fr.over && !fr.stream && len(fr.body) > 0:
-		resp.Body = io.NopCloser(bytes.NewReader(fr.body))
+		bb := &storedBody{}
+		bb.Reset(fr.body)
+		resp.Body = bb
+		// The whole body is in memory, so its length is known: with it the
+		// adapter writes the response in one piece instead of flushing
+		// chunks of a body that has already arrived (review PERF-11). The
+		// map is this response's own; the stored entry has a clone.
+		resp.Header["Content-Length"] = []string{strconv.Itoa(len(fr.body))}
 	}
 	return e.finish(resp, fr.ci)
 }
@@ -636,7 +678,15 @@ func (e *Engine) storeResponse(ctx context.Context, c *keys.Classified, res *fet
 		}
 		return nil, false
 	}
+	if sp.lk.codingSpec && len(d.varyNames) < e.cfg.Key.MaxVaryHeaders { // FR-KEY-10 still bounds the names
+		// FR-STO-14: the URI is already stored per coding. A plain answer
+		// without Vary stored under the URL would replace the gzip variant,
+		// and every gzip client would get the plain body (SEC-7 of the v1.2
+		// review); it becomes the variant of its own coding instead.
+		d.varyOnEncoding()
+	}
 	ent := buildEntry(&e.cfg, c, recv, res.body, res.reqTime, res.respTime, d)
+	varyAcceptEncoding(res.resp.Header, &d) // the creator's own response says it too (FR-STO-14)
 	vk := keys.VariantKey(c.Primary, d.varyNames, c.Forwarded.Header)
 	// RFC 9111 §4: a slow fetch never replaces a more recent response that
 	// another fetch stored meanwhile (04 §6.7). The record this request

@@ -1230,3 +1230,20 @@ func TestMaxForwards(t *testing.T) {
 		}
 	})
 }
+
+// Review PERF-11, FR-STO-11: a buffered miss carries the length of the body
+// it read, so an adapter writes it in one piece instead of flushing chunks.
+func TestBufferedMissHasContentLength(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		o := testorigin.New()
+		o.Default(testorigin.Behavior{Header: http.Header{"Cache-Control": {"max-age=60"}}, Body: []byte("hello")})
+		e := newEngine(t, cacheCfg)
+		defer closeEngine(t, e)
+		for _, want := range []bool{false, true} { // miss, then hit
+			resp, body := serve(t, e, getReq("/cl"), o)
+			if resp.Cache.Hit != want || body != "hello" || resp.Header.Get("Content-Length") != "5" {
+				t.Fatalf("hit=%v body %q Content-Length %q, want 5", resp.Cache.Hit, body, resp.Header.Get("Content-Length"))
+			}
+		}
+	})
+}

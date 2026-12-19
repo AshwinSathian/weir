@@ -204,6 +204,9 @@ func TestRedirect302NeedsExplicitFreshness(t *testing.T) {
 		{"302 with only Last-Modified is not stored", 302, []string{"Last-Modified", lm}, false},
 		{"307 with only public is not stored", 307, []string{"Cache-Control", "public"}, false},
 		{"301 with only Last-Modified is stored heuristically", 301, []string{"Last-Modified", lm}, true},
+		// FR-TCC-2: a targeted field replaces Expires, so a targeted field
+		// with no freshness of its own leaves the 302 without any.
+		{"302 with Expires under a targeted field is not stored", 302, []string{"Expires", testRespTime.Add(time.Minute).Format(http.TimeFormat), "Cdn-Cache-Control", "public=?0"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := storability(cfg, classifiedGET("/", false), originResp(tc.status, tc.kv...), nil, testRespTime)
@@ -214,6 +217,27 @@ func TestRedirect302NeedsExplicitFreshness(t *testing.T) {
 				t.Errorf("reason = %q, want no-freshness", d.reason)
 			}
 		})
+	}
+}
+
+// FR-STO-14: identity is the absence of a coding in any letter case, so it
+// adds no Accept-Encoding variant; any other coding does.
+func TestContentEncodingIdentityAnyCase(t *testing.T) {
+	cfg := storableConfig(t, nil)
+	for _, tc := range []struct {
+		ce   string
+		vary bool
+	}{
+		{"identity", false},
+		{"IDENTITY", false},
+		{"Identity, identity", false},
+		{"gzip", true},
+		{"identity, br", true},
+	} {
+		d := storability(cfg, classifiedGET("/", false), originResp(200, "Cache-Control", "max-age=60", "Content-Encoding", tc.ce), nil, testRespTime)
+		if got := slices.Contains(d.varyNames, "Accept-Encoding"); got != tc.vary {
+			t.Errorf("Content-Encoding %q: Accept-Encoding variant = %v, want %v", tc.ce, got, tc.vary)
+		}
 	}
 }
 
@@ -273,6 +297,7 @@ func TestEntryHeadersClipped(t *testing.T) {
 		{"Cache-Control", "max-age=60"}, {"Content-Type", "text/plain"}, {"X-Multi", "a"}, {"X-Multi", "b"},
 		{"Connection", "X-Hop"}, {"X-Hop", "1"}, {"Keep-Alive", "timeout=5"}, {"Transfer-Encoding", "chunked"},
 		{"Proxy-Authenticate", "Basic"}, {"Proxy-Authentication-Info", "x"}, {"Age", "10"},
+		{"Clear-Site-Data", `"cookies"`}, {"Authentication-Info", "nextnonce=x"}, {"Set-Cookie2", "a=1"},
 	} {
 		h.Add(kv[0], kv[1])
 	}
@@ -290,7 +315,11 @@ func TestEntryHeadersClipped(t *testing.T) {
 			t.Errorf("%s: len %d cap %d", name, len(vals), cap(vals))
 		}
 	}
-	for _, name := range []string{"Connection", "X-Hop", "Keep-Alive", "Transfer-Encoding", "Proxy-Authenticate", "Proxy-Authentication-Info", "Age"} {
+	// SEC-13 of the v1.2 review: fields meant for the one client that got
+	// the response are never replayed to the others (Clear-Site-Data would
+	// log every visitor out for the TTL).
+	for _, name := range []string{"Connection", "X-Hop", "Keep-Alive", "Transfer-Encoding", "Proxy-Authenticate", "Proxy-Authentication-Info", "Age",
+		"Clear-Site-Data", "Authentication-Info", "Set-Cookie2"} {
 		if _, ok := e.Header[name]; ok {
 			t.Errorf("stored header keeps %s", name)
 		}
@@ -368,7 +397,7 @@ func TestBuildEntry(t *testing.T) {
 				t.Errorf("times: stored %v request %v fetch %v", e.StoredAt, e.RequestTime, e.FetchDuration)
 			}
 			// 05 E-8: no purge names an origin, so the origin tag is the owner only.
-			if !slices.Equal(e.Tags, []store.Tag{store.TagGlobal(), c.URITag()}) || e.Owner != c.OriginTag() {
+			if !slices.Equal(e.Tags, []store.Tag{store.TagGlobal(), c.URITag(), c.PathTag()}) || e.Owner != c.OriginTag() {
 				t.Error("tags or owner wrong")
 			}
 			if e.Flags != tc.flags {
@@ -641,14 +670,15 @@ func TestCacheGroupsStorability(t *testing.T) {
 				t.Fatalf("not stored: %q", d.reason)
 			}
 			// 05 E-12, T-29: storeGuard.newestEpoch splits Entry.Tags after
-			// the second tag, so this order is load-bearing.
-			want := []store.Tag{store.TagGlobal(), c.URITag()}
+			// the second tag, so this order is load-bearing. D-R10: the path
+			// tag is shared by many entries and sits after the split.
+			want := []store.Tag{store.TagGlobal(), c.URITag(), c.PathTag()}
 			for _, g := range tc.groups {
 				want = append(want, keys.TagGroup(c.Origin, g))
 			}
 			e := buildEntry(cfg, c, resp, nil, testRespTime.Add(-time.Second), testRespTime, d)
 			if !slices.Equal(e.Tags, want) {
-				t.Fatalf("entry has %d tags, want %d: global, URI and one per group", len(e.Tags), len(want))
+				t.Fatalf("entry has %d tags, want %d: global, URI, path and one per group", len(e.Tags), len(want))
 			}
 		})
 	}
