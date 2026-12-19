@@ -54,7 +54,7 @@ Run `release-gate` on the release candidate commit, not on a branch that will st
    - `go install github.com/AshwinSathian/weir/examples/weirproxy@v1.0.0`.
    - The README's xcaddy line, with both pins: `xcaddy build --with github.com/AshwinSathian/weir@v1.0.0 --with github.com/AshwinSathian/weir/caddy@v1.0.0`, then `./caddy list-modules --versions | grep weir` (two modules, both at the version) and the checklist in [runbook 7.8](runbook.md) against a scratch origin.
    - Open `https://pkg.go.dev/github.com/AshwinSathian/weir@v1.0.0` and the three sub-module pages. A page that answers 404 has not been fetched yet: its "Request" button, or `curl -X POST https://pkg.go.dev/fetch/<module>@v1.0.0`, fetches it. Each must show the Apache-2.0 license (the sub-module zips get the repository's `LICENSE` from the go command).
-10. Publish a GitHub release for `v1.0.0` from the CHANGELOG section (`gh release create v1.0.0 --verify-tag --notes-file ...`). On `main`, set `WEIR_VERSION` in the `caddy-published` job to the new version (and its `xcaddy build` Caddy version to the one `caddy/go.mod` requires), and set `VERSION`, `RC_VERSION`, `GO_DEPLOY` and `CADDY_VERSION` in `site/data/release.ts`, then deploy the site (`make site-deploy BRANCH=main`). The README Install block moves in the step 1 pull request, with `caddy/doc.go`: `make site-check` requires every install line to name one version. The build line in `caddy/doc.go` is shown on pkg.go.dev from inside the tag, so move it in the step 1 pull request, before the tag, not here.
+10. Publish a GitHub release for `v1.0.0` from the CHANGELOG section (`gh release create v1.0.0 --verify-tag --notes-file ...`). On `main`, set `WEIR_VERSION` in the `caddy-published` job to the new version (and its `xcaddy build` Caddy version to the one `caddy/go.mod` requires), and set `VERSION`, `RC_VERSION`, `GO_DEPLOY` and `CADDY_VERSION` in `site/data/release.ts`, then deploy the site (`make site-deploy BRANCH=main`). The owner then deletes the release branch (see Branch rules). The README Install block moves in the step 1 pull request, with `caddy/doc.go`: `make site-check` requires every install line to name one version. The build line in `caddy/doc.go` is shown on pkg.go.dev from inside the tag, so move it in the step 1 pull request, before the tag, not here.
 
 ## Keeping the modules in step
 
@@ -62,14 +62,14 @@ Run `release-gate` on the release candidate commit, not on a branch that will st
 
 ## Branch rules
 
-Two repository rulesets on GitHub, with no bypass for anyone (Settings, Rules, Rulesets):
+Two repository rulesets on GitHub (Settings, Rules, Rulesets). Both list the repository admin role as an "always" bypass, so the owner can override them; a session never uses that bypass unless the owner asks for the specific action.
 
 | Ruleset | Applies to | Rules |
 |---|---|---|
 | `protect-main` | `main` | changes only through a pull request; the `check` job of `ci` must pass; no force-push; no deletion |
 | `protect-release-branches` | `release/*` | no force-push; no deletion |
 
-What follows for a release: the CHANGELOG pull request of step 1 is the only way to get the dated section onto `main`. A release branch takes the pin commits by direct push (steps 5 and 6), and a pushed pin commit that turns out wrong is fixed by another commit on top, because the branch cannot be rewritten. Release branches are kept, so the "delete the rc branch" advice in step 3 no longer applies to branches named `release/*`; name a throwaway rehearsal branch `rc/v1.0.0-rc.N` if it should be deletable. The site workflow is not a required check, because it runs only on pull requests that touch its paths.
+What follows for a release: the CHANGELOG pull request of step 1 is the only way to get the dated section onto `main`. A release branch takes the pin commits by direct push (steps 5 and 6), and a pushed pin commit that turns out wrong is fixed by another commit on top, because the branch cannot be rewritten. Release branches are not kept. Every module version is a tag, and each branch ends on its `caddy/vX.Y.Z` tag, so a branch adds nothing once its tags are published. At the end of step 10, once all four tags are pushed and the GitHub release is out, the owner deletes the release branch through the admin bypass; before deleting, check that the branch tip carries its `caddy/` tag (`git tag --points-at`). A fix after the release goes into a new patch version with its own branch. Name a throwaway rehearsal branch `rc/v1.0.0-rc.N`, which no ruleset covers. The site workflow is not a required check, because it runs only on pull requests that touch its paths.
 
 The `site/` directory has its own `go.mod` so that it is not part of the root module's zip (from the release after `v1.0.1`; the `v1.0.1` zip contains it, about 0.16 MB compressed). Nothing tags or imports that module.
 
