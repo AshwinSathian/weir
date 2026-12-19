@@ -350,7 +350,7 @@ Worth stating plainly, because scope creep is the most likely way this project s
 
 ## 9. Part VII, Phased roadmap
 
-**Phase 0, Skeleton.** Repo, module path, license (MIT), CI, the three core interfaces from 7.2 with no real logic behind them, a fake in-memory `Store`, and a test harness with a controllable `Clock` and a mock origin that can be told to be slow, to fail, or to return arbitrary headers.
+**Phase 0, Skeleton.** Repo, module path, license (Apache-2.0; this seed first said MIT, and the repository shipped under Apache-2.0), CI, the three core interfaces from 7.2 with no real logic behind them, a fake in-memory `Store`, and a test harness with a controllable `Clock` and a mock origin that can be told to be slow, to fail, or to return arbitrary headers.
 
 **Phase 1, The engine, failure mode by failure mode.** Each milestone below corresponds directly to a Part IV entry and should ship with the test strategy described there:
 

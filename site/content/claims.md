@@ -32,6 +32,14 @@ Machine for every `docs/benchmarks.md` row unless noted: Apple M4 Pro, 12 cores,
 | `1.76 µs` | `docs/benchmarks.md` | 2026-10-12 | GC per request at 1M entries, 4-vCPU Linux container |
 | `0.014 µs` | `docs/benchmarks.md` | 2026-10-12 | GC per request, pointer-light prototype (M16-01) |
 | `2 µs` | `docs/benchmarks.md` | 2026-10-12 | the D36 gate |
+| `615 ns` | `docs/benchmarks.md` | 2026-12-19 | `BenchmarkServeHitSmall` at `v1.2.0`, Go 1.27.3, quiet machine, rounded from 614.8 |
+| `636.8 ns` | `docs/benchmarks.md` | 2026-12-19 | the same benchmark at `v1.1.0` in the same interleaved run |
+| `195 ns` | `docs/benchmarks.md` | 2026-12-19 | `BenchmarkServeHitParallel/missrate-on` at `v1.2.0`, rounded from 195.0 |
+| `1.11 µs` | `docs/benchmarks.md` | 2026-12-19 | `BenchmarkServeHitVary` at `v1.2.0`, rounded from 1.113 |
+| `55,834` | `docs/benchmarks.md` | 2026-12-19 | origin brownout, stale responses, `v1.2.0` release run |
+| `1,000` | `docs/benchmarks.md` | 2026-12-19 | soft purge: URLs in the `purge` scenario, round 3 |
+| `8,260` | `docs/benchmarks.md` | 2026-12-19 | `busting-flood`, all clients failed, Weir default tier, round 3 |
+| `11,000` | `docs/benchmarks.md` | 2026-12-19 | `busting-flood`, clients in total, round 3 |
 
 ## Defaults quoted in copy
 

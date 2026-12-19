@@ -1,6 +1,6 @@
 # Contributing to Weir
 
-Thanks for looking. Weir decides what a shared cache stores and serves, so changes are held to a few rules that most projects do not need. This page is the short version. The full rules are in [CLAUDE.md](CLAUDE.md), written for people and coding agents alike, and the reasoning behind them is in [docs/](docs/README.md).
+Thanks for looking. Weir decides what a shared cache stores and serves, so changes are held to a few rules that most projects do not need. This page is all a human contributor needs. [CLAUDE.md](CLAUDE.md) holds the same rules plus the session protocol the maintainer's coding agents follow (task cards, progress files); you can ignore that protocol. The reasoning behind the rules is in [docs/](docs/README.md).
 
 ## Before you write code
 

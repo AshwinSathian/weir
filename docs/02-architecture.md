@@ -1,7 +1,7 @@
 # Weir architecture
 
 Status: v1.0
-Date: 2026-10-13
+Date: 2026-12-19
 Depends on: [01-technical-spec.md](01-technical-spec.md)
 
 This document fixes the structure: what the parts are, which way dependencies point, who owns which state, and why each major choice was made. Request-level behavior is in [03-hld.md](03-hld.md). Exact types are in [04-lld.md](04-lld.md).
@@ -106,7 +106,7 @@ Each has its own `go.mod` so importers of the core do not inherit its dependenci
 |---|---|---|
 | `github.com/AshwinSathian/weir/store/valkey` | 2.5 | `valkey-io/valkey-go` |
 | `github.com/AshwinSathian/weir/observe/prom` | 1 (M10) | `prometheus/client_golang` |
-| `github.com/AshwinSathian/weir/observe/otel` | 1 (M10), optional | `go.opentelemetry.io/otel/metric` |
+| `github.com/AshwinSathian/weir/observe/otel` | planned, not built (FR-OBS-4) | `go.opentelemetry.io/otel/metric` |
 | `github.com/AshwinSathian/weir/caddy` | 2 | `caddyserver/caddy/v2` |
 
 The repository uses a `go.work` file at the root for local development across modules. `go.work` is committed; CI also tests each module alone with `GOWORK=off` so a module never depends on an unpublished sibling by accident.
