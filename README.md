@@ -111,7 +111,7 @@ Measured on an Apple M4 Pro (12 cores), in-process, with no network or TLS. Othe
 | 10,000 keys expiring together, limit 32 | origin peak in flight 32, 0 client errors | `make load` |
 | Origin brownout | every request 2xx, 55,834 served stale | `make load` |
 
-The hit benchmark is one response header and no `Vary`; a response with `Vary: Accept-Encoding` takes 12 allocations (`BenchmarkServeHitVary`, 1.11 µs). These are in-process numbers. No latency through Caddy or a socket is published: every timing run of the third comparison round failed the drift gate of the comparison specification. In those unpublished runs `caddy-weir`'s p99 at its top 64 KiB rate was 84 times the no-cache control's, and `weirproxy`'s 13 times. The control served 1 KiB bodies at a lower rate, so the ratio overstates the gap, but the gap is real and is the first item for `v1.3.0`.
+The hit benchmark is one response header and no `Vary`; a response with `Vary: Accept-Encoding` takes 12 allocations (`BenchmarkServeHitVary`, 1.11 µs). These are in-process numbers. No latency through Caddy or a socket is published: every timing run of the third comparison round failed the drift gate of the comparison specification. In those unpublished runs `caddy-weir`'s p99 at its top 64 KiB rate was 84 times the no-cache control's, and `weirproxy`'s 13 times. The control served 1 KiB bodies at a lower rate, so the ratio overstates the gap, but the gap is real. Its cause is not known yet. v1.3 did not address it, and profiling it is still open.
 
 Method, raw output and what these do not show: [benchmarks](https://weir.ashwinsathian.com/benchmarks/).
 
