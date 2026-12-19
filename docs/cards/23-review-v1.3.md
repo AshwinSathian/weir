@@ -23,7 +23,7 @@ Each one changes a requirement, a default or the exported API. They are listed i
 | D-R9 | An Observer panic is reported as an Observer panic (logged, event dropped), never as an origin failure, and never reaches the breaker | It was turned into `ErrOrigin` 502 |
 | D-R10 | Every stored entry also carries a path tag (normalized path, no params, no query); purge by URL raises that tag too | `/article/`, `//article`, `/%61rticle` survived a hard purge of `/article` |
 | D-R11 | When nothing in the window succeeded and fewer than `MinPartitions` paths failed, the breaker opens for those paths only; reaching `MinPartitions` widens it. Half-open reopens only after `MinPartitions` paths' probes fail. `MinPartitions: 1` restores v1.2 | One failing path opened the breaker for the whole site |
-| D-R12 | The half-open probe is never given to a request with a body | Stalled uploads held the only probe |
+| D-R12 | A request with a body does not take the half-open probe while another request could (first second of the period, or a probe in flight); after that it may, and during the ramp it runs as an ordinary fetch (amended after the branch review: an origin that only receives uploads never recovered) | Stalled uploads held the only probe |
 
 ## Cards
 
