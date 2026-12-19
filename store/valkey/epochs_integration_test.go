@@ -5,7 +5,6 @@ package valkey
 import (
 	"context"
 	"errors"
-	"math"
 	"os"
 	"strconv"
 	"strings"
@@ -311,7 +310,8 @@ func TestEmptyHardidxIsNotLoss(t *testing.T) {
 }
 
 // T-29, 05 §7: zero and far-future times reach the server as 1 and 2^32-1,
-// not as wrapped values.
+// not as wrapped values; the script then cuts the far-future one to the
+// server's clock plus maxEpochAhead and MaxClockSkew (STO-5).
 func TestSaturatingWriteOnServer(t *testing.T) {
 	s := newEpochStore(t, nil)
 	g := store.TagGlobal()
@@ -324,8 +324,9 @@ func TestSaturatingWriteOnServer(t *testing.T) {
 	if got := hget(t, s, s.ekeys[keyGlobal], "soft"); got != "1" {
 		t.Errorf("global.soft = %s, want 1", got)
 	}
-	if got := hget(t, s, s.ekeys[keyGlobal], "invalid"); got != strconv.FormatUint(math.MaxUint32, 10) {
-		t.Errorf("global.invalid = %s, want 2^32-1", got)
+	bound := time.Now().Add(maxEpochAhead + s.cfg.MaxClockSkew + 2*time.Second).Unix()
+	if got, _ := strconv.ParseInt(hget(t, s, s.ekeys[keyGlobal], "invalid"), 10, 64); got < time.Now().Unix() || got > bound {
+		t.Errorf("global.invalid = %d, want between now and %d", got, bound)
 	}
 }
 
@@ -406,8 +407,10 @@ func TestHardEpochWaitWaitsForReplica(t *testing.T) {
 	}()
 	time.Sleep(100 * time.Millisecond) // real clock: the replica is another process
 	start = time.Now()
-	if err := s.SetEpoch(t.Context(), tag(1), hardAt(whole(time.Minute))); err != nil {
-		t.Fatal(err)
+	// STO-13: with no acknowledgement the write is reported, not passed off
+	// as replicated.
+	if err := s.SetEpoch(t.Context(), tag(1), hardAt(whole(time.Minute))); !errors.Is(err, store.ErrUnavailable) || !errors.Is(err, errNoReplicaAck) {
+		t.Fatalf("SetEpoch with the replica paused: err = %v, want ErrUnavailable wrapping errNoReplicaAck", err)
 	}
 	if took := time.Since(start); took < wait-100*time.Millisecond {
 		t.Fatalf("SetEpoch returned after %v with the replica paused, want about %v", took, wait)
@@ -723,5 +726,27 @@ func TestSharedLookupAfterPlaneLoss(t *testing.T) {
 	ep, ok, err := s.NewestEpochShared(t.Context(), []store.Tag{store.TagGlobal()}, []store.Tag{tag(1)}, fetched)
 	if err != nil || !ok || ep.Mode != store.EpochHard {
 		t.Fatalf("NewestEpochShared = %+v, %v, %v; want the repair's hard epoch", ep, ok, err)
+	}
+}
+
+// STO-5, T-29: one node with a clock a day ahead must not purge every entry
+// stored over the next day. The write script cuts an At further ahead of
+// the server's clock than maxEpochAhead plus MaxClockSkew to that bound, in
+// every mode.
+func TestEpochAheadOfServerClockIsClamped(t *testing.T) {
+	s := newEpochStore(t, nil)
+	ahead := time.Now().Add(24 * time.Hour)
+	for _, tg := range []store.Tag{store.TagGlobal(), tag(7)} {
+		for _, mode := range []store.EpochMode{store.EpochSoft, store.EpochInvalid, store.EpochHard} {
+			if err := s.SetEpoch(t.Context(), tg, store.Epoch{At: ahead, Mode: mode}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if ep, ok := epochAt(t, s, []store.Tag{tg}, time.Now().Add(maxEpochAhead+time.Minute)); ok {
+			t.Errorf("tag %x: epoch %v at %v still applies past the bound", tg[:4], ep.Mode, ep.At)
+		}
+		if _, ok := epochAt(t, s, []store.Tag{tg}, time.Now().Add(-time.Second)); !ok {
+			t.Errorf("tag %x: the clamped epoch was lost", tg[:4])
+		}
 	}
 }

@@ -31,6 +31,7 @@ const (
 	argPos1
 	argPos2
 	argSeedID
+	argMaxAhead
 )
 
 // Argument positions of the read script, before the tag list.
@@ -52,6 +53,12 @@ const (
 	lossReply = -1
 	seedReply = -2
 )
+
+// maxEpochAhead is how far past the server's clock an epoch At may be. The
+// engine writes epochs at its own now, so only a node with a wrong clock or
+// a caller with a hand-picked future time comes near it; the store contract
+// (storetest) sets epochs up to about an hour ahead.
+const maxEpochAhead = 2 * time.Hour
 
 // fieldSeed is the meta field holding the sketch seed.
 const fieldSeed = "seed"
@@ -92,7 +99,7 @@ func itoa(n int64) string { return strconv.FormatInt(n, 10) }
 // writeArgs builds the write script's arguments. A zero at with serverNow
 // false still sends 1 (epochSeconds), never zero.
 func (s *Store) writeArgs(mode store.EpochMode, global bool, tag store.Tag, at time.Time, serverNow bool) []string {
-	a := make([]string, argSeedID+1)
+	a := make([]string, argMaxAhead+1)
 	a[argMode] = itoa(int64(mode))
 	a[argGlobal] = "0"
 	if global {
@@ -104,6 +111,10 @@ func (s *Store) writeArgs(mode store.EpochMode, global bool, tag store.Tag, at t
 	a[argMaxHard] = strconv.Itoa(s.cfg.MaxHardEpochs)
 	a[argServerNow] = "0"
 	a[argPos1], a[argPos2] = "0", "0"
+	// STO-5, T-29: an epoch At more than maxEpochAhead past the server's
+	// clock is cut to that bound, so one node with a clock a day fast cannot
+	// purge every later write for a day.
+	a[argMaxAhead] = itoa(wholeSeconds(s.cfg.MaxClockSkew + maxEpochAhead))
 	if serverNow {
 		a[argServerNow] = "1"
 	}

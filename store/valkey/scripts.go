@@ -19,6 +19,7 @@ import "github.com/valkey-io/valkey-go"
 //	     5 prune margin, seconds             6 hard-epoch cap
 //	     7 '1' to use ceil(server time) as At (the loss repair)
 //	     8, 9 cell positions                 10 first 8 bytes of the seed
+//	     11 most seconds At may be ahead of ceil(server time) (maxEpochAhead)
 //
 // A soft or invalid write on a non-global tag first checks the seed and
 // replies SEED_CHANGED with no effect if meta.seed differs: after a flush the
@@ -63,6 +64,8 @@ if lost then
 end
 local at = tonumber(ARGV[4])
 if ARGV[7] == '1' then at = now_up end
+local ahead = tonumber(ARGV[11])
+if ahead ~= nil and at > now_up + ahead then at = now_up + ahead end
 if ARGV[2] == '1' then
   raise_hash(KEYS[2], names[mode], at)
 elseif sketch then

@@ -326,7 +326,7 @@ example.com {
 
 ### 8.2 Eviction policy
 
-The server's `maxmemory-policy` must be `volatile-lfu` (recommended), another `volatile-*` or `noeviction`. Every entry has a TTL, so a `volatile-*` policy evicts entries only. `allkeys-*` could evict an epoch key, and a lost epoch is a purge that silently did not happen (T-29). The store checks the policy on connect, on every node the client knows, and stays unavailable (the store breaker opens, requests go to the origin) on `allkeys-*`.
+The server's `maxmemory-policy` must be `volatile-lfu` (recommended), another `volatile-*` or `noeviction`. Every entry has a TTL, so a `volatile-*` policy evicts entries only. `allkeys-*` could evict an epoch key, and a lost epoch is a purge that silently did not happen (T-29). The store checks the policy on connect, on every node the client knows, and stays unavailable (the store breaker opens, requests go to the origin) on `allkeys-*` or on `maxmemory 0`. Set `maxmemory` to what the server may hold for the cache; without it nothing but entry TTLs bounds the keyspace.
 
 `skip_policy_check` turns the check off. It is for managed services that disable `CONFIG`. If you set it, you own the guarantee: set the policy in the provider's console and verify it there, because Weir can no longer notice a wrong one.
 
@@ -370,4 +370,4 @@ A node closes its store when Caddy stops it, and it does not touch other nodes' 
 1. `caddy validate` on every node's config, with the caution from 7.8 step 1: validate provisions the store, and when the `forward` block changed it runs the key-generation check against the server it can reach and writes the purge, so validate against a scratch Valkey. The connection itself is lazy: a wrong address passes validation and shows up as an open breaker (8.7), so also run the next step.
 2. On a new cache, wait 3 s after the first request (8.3). Then request a URL once through node A; the store write happens after the response, so repeat until A shows `Cache-Status: Weir; hit`, and only then request it through node B. B shows `hit` too.
 3. A purge on node A (7.7), then a request through node B showing `fwd=stale` or `fwd=uri-miss`.
-4. `CONFIG GET maxmemory-policy` on the server shows a `volatile-*` policy or `noeviction`.
+4. `CONFIG GET maxmemory-policy` on the server shows a `volatile-*` policy or `noeviction`, and `CONFIG GET maxmemory` a value above 0.

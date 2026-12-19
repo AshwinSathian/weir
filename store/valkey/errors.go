@@ -21,6 +21,12 @@ var errSeedChanged = errors.New("store: valkey: sketch seed changed")
 //
 // valkey.Nil (also wrapped) and store.ErrNotFound are not outages and are
 // returned unchanged; Get turns Nil into store.ErrNotFound.
+// errNoReplicaAck marks a hard epoch that was written on the primary but
+// not acknowledged by a replica within HardEpochWait (05 §7, Replication).
+// It wraps into ErrUnavailable, so Purge reports it; the write is a max, so
+// a retry is safe.
+var errNoReplicaAck = errors.New("hard epoch written but no replica acknowledged it within HardEpochWait")
+
 func mapError(err error) error {
 	if err == nil || valkey.IsValkeyNil(err) || errors.Is(err, valkey.Nil) || errors.Is(err, store.ErrNotFound) {
 		return err

@@ -783,7 +783,7 @@ func TestEngineOwnerQuotaIsolatesHosts(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		o := testorigin.NewChecked(t, 64, 16)
 		o.Default(cacheable(strings.Repeat("x", 100)))
-		st, err := memory.New(memory.Config{MaxBytes: 1 << 30, Shards: 1, MaxBytesPerOwner: 4000})
+		st, err := memory.New(memory.Config{MaxBytes: 1 << 30, Shards: 1, MaxBytesPerOwner: 8000})
 		if err != nil {
 			t.Fatal(err)
 		}

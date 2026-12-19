@@ -16,6 +16,7 @@ import (
 
 type fakeClient struct {
 	pol    map[string]string
+	maxmem string // maxmemory every node reports ("": 1 GiB)
 	polErr error
 	closed atomic.Int32
 	kv     fakeKV   // the entry commands (entries_test.go)
@@ -24,8 +25,21 @@ type fakeClient struct {
 	scan   fakeScan // the scrub commands (scrub_test.go)
 }
 
-func (f *fakeClient) policies(context.Context) (map[string]string, error) { return f.pol, f.polErr }
-func (f *fakeClient) close()                                              { f.closed.Add(1) }
+func (f *fakeClient) policies(context.Context) (map[string]nodeMemory, error) {
+	if f.pol == nil {
+		return nil, f.polErr
+	}
+	out := make(map[string]nodeMemory, len(f.pol))
+	for a, p := range f.pol {
+		mm := f.maxmem
+		if mm == "" {
+			mm = "1073741824"
+		}
+		out[a] = nodeMemory{policy: p, maxmemory: mm}
+	}
+	return out, f.polErr
+}
+func (f *fakeClient) close() { f.closed.Add(1) }
 
 // fakeDialer counts dials and returns what the test sets. If block is
 // non-nil the dial waits for it or for the context.
@@ -288,33 +302,39 @@ func TestCallTimeoutAppliesToDial(t *testing.T) {
 func TestPolicyCheck(t *testing.T) {
 	const a, b = "10.0.0.1:6379", "10.0.0.2:6379"
 	cases := []struct {
-		name string
-		pol  map[string]string
-		skip bool
-		fail bool
+		name   string
+		pol    map[string]string
+		maxmem string
+		skip   bool
+		fail   bool
 	}{
-		{"standalone volatile-lfu passes", map[string]string{a: "volatile-lfu"}, false, false},
-		{"standalone noeviction passes", map[string]string{a: "noeviction"}, false, false},
-		{"unknown policy fails", map[string]string{a: "future-evict-all"}, false, true},
-		{"standalone volatile-ttl passes", map[string]string{a: "volatile-ttl"}, false, false},
-		{"standalone allkeys-lfu fails", map[string]string{a: "allkeys-lfu"}, false, true},
-		{"cluster all nodes volatile passes", map[string]string{a: "volatile-lfu", b: "noeviction"}, false, false},
-		{"cluster one allkeys node fails", map[string]string{a: "volatile-lfu", b: "allkeys-lru"}, false, true},
-		{"no nodes reported fails", map[string]string{}, false, true},
-		{"empty policy fails", map[string]string{a: ""}, false, true},
-		{"SkipPolicyCheck accepts allkeys-lfu", map[string]string{a: "allkeys-lfu"}, true, false},
+		{"standalone volatile-lfu passes", map[string]string{a: "volatile-lfu"}, "", false, false},
+		{"standalone noeviction passes", map[string]string{a: "noeviction"}, "", false, false},
+		{"unknown policy fails", map[string]string{a: "future-evict-all"}, "", false, true},
+		{"standalone volatile-ttl passes", map[string]string{a: "volatile-ttl"}, "", false, false},
+		{"standalone allkeys-lfu fails", map[string]string{a: "allkeys-lfu"}, "", false, true},
+		{"cluster all nodes volatile passes", map[string]string{a: "volatile-lfu", b: "noeviction"}, "", false, false},
+		{"cluster one allkeys node fails", map[string]string{a: "volatile-lfu", b: "allkeys-lru"}, "", false, true},
+		{"no nodes reported fails", map[string]string{}, "", false, true},
+		{"empty policy fails", map[string]string{a: ""}, "", false, true},
+		{"SkipPolicyCheck accepts allkeys-lfu", map[string]string{a: "allkeys-lfu"}, "", true, false},
+		// NFR-3: maxmemory 0 (the server default) bounds nothing.
+		{"maxmemory 0 fails", map[string]string{a: "volatile-lfu"}, "0", false, true},
+		{"noeviction with maxmemory 0 fails", map[string]string{a: "noeviction"}, "0", false, true},
+		{"unreadable maxmemory fails", map[string]string{a: "volatile-lfu"}, "lots", false, true},
+		{"SkipPolicyCheck accepts maxmemory 0", map[string]string{a: "volatile-lfu"}, "0", true, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				cl := &fakeClient{pol: tc.pol}
+				cl := &fakeClient{pol: tc.pol, maxmem: tc.maxmem}
 				d := &fakeDialer{cl: cl}
 				s := newFake(t, func(c *Config) { c.SkipPolicyCheck = tc.skip }, d)
 				defer s.Close()
 				_, err := s.acquire(t.Context())
 				if tc.fail {
 					if !errors.Is(err, store.ErrUnavailable) || !errors.Is(err, errPolicy) ||
-						!strings.Contains(err.Error(), "maxmemory-policy") {
+						!strings.Contains(err.Error(), "maxmemory") {
 						t.Fatalf("err = %v, want ErrUnavailable naming the policy", err)
 					}
 					if cl.closed.Load() != 1 {

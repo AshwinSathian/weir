@@ -511,7 +511,15 @@ func readBounded(r io.Reader, n int64) (b []byte, err error) {
 			b, err = nil, fmt.Errorf("origin body panic: %v", p)
 		}
 	}()
-	return io.ReadAll(io.LimitReader(r, n))
+	b, err = io.ReadAll(io.LimitReader(r, n))
+	// NFR-3: io.ReadAll grows its buffer and leaves up to half of it spare
+	// (512 bytes for any body under 512). A stored body keeps its whole
+	// array alive, so copy it to its exact size when the spare part is more
+	// than an eighth.
+	if cap(b)-len(b) > len(b)/8 {
+		b = bytes.Clone(b)
+	}
+	return b, err
 }
 
 func closeBody(r *Response) {
