@@ -8,8 +8,23 @@ import (
 
 // hopByHop are the fields RFC 9110 §7.6.1 says a proxy never forwards,
 // plus HTTP2-Settings, which RFC 9113 §3.1 ties to an h2c Upgrade on the
-// client's connection (FR-UPG-1).
-var hopByHop = []string{"Connection", "Keep-Alive", "Proxy-Connection", "Te", "Transfer-Encoding", "Upgrade", "Http2-Settings"}
+// client's connection (FR-UPG-1), and, as Go's ReverseProxy has them,
+// Proxy-Authenticate (a challenge from the previous proxy) and Trailer
+// (announces fields of one connection's message).
+var hopByHop = []string{
+	"Connection", "Keep-Alive", "Proxy-Connection", "Te", "Transfer-Encoding", "Upgrade", "Http2-Settings",
+	"Proxy-Authenticate", "Trailer",
+}
+
+// dropProxyCredentials removes Proxy-Authorization unless Forward.Allow
+// names it. The credentials are for a proxy tier, not the origin (RFC 9110
+// §11.7.2); a chain whose proxies authenticate cooperatively lists the
+// field, which New warns about (R-3).
+func dropProxyCredentials(h http.Header, allow []string) {
+	if !slices.Contains(allow, "Proxy-Authorization") {
+		delete(h, "Proxy-Authorization")
+	}
+}
 
 // dropped are the fields a cacheable fetch never carries (FR-FWD-1): client
 // preconditions and ranges, since the stored response must be the full one,
@@ -34,6 +49,7 @@ func forwardHeader(h http.Header, c *Config, cookies []Cookie, dims []Dim) (out 
 		if out == nil {
 			out = http.Header{}
 		}
+		dropProxyCredentials(out, c.Allow)
 	} else {
 		out = http.Header{}
 		for _, name := range defaultForward {

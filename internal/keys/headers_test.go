@@ -241,6 +241,7 @@ func TestUnforwardable(t *testing.T) {
 	// can put into a cacheable fetch.
 	for _, n := range []string{
 		"Connection", "Keep-Alive", "Proxy-Connection", "Te", "Transfer-Encoding", "Upgrade", "Http2-Settings", "Host",
+		"Proxy-Authenticate",
 		"If-None-Match", "If-Modified-Since", "If-Match", "If-Unmodified-Since", "If-Range", "Range",
 		"Content-Length", "Expect", "Trailer", "Cookie",
 	} {
@@ -347,4 +348,46 @@ func FuzzBypassed(f *testing.F) {
 			t.Fatalf("missed a session cookie in its own line after %q %q", line1, line2)
 		}
 	})
+}
+
+// RFC 9110 §7.6.1, §11.7: credentials for a proxy tier, a proxy's challenge
+// and the Trailer announcement never reach the origin on a cacheable fetch
+// under ForwardAll nor on a pass-through (SEC-12 of the v1.2 review), unless
+// Forward.Allow names Proxy-Authorization for a chain of proxies that
+// authenticate cooperatively.
+func TestProxyCredentialsNeverForwarded(t *testing.T) {
+	h := http.Header{"Proxy-Authorization": {"Basic dTpw"}, "Proxy-Authenticate": {"Basic"}, "Trailer": {"X-T"}, "X-Keep": {"1"}}
+	for _, tc := range []struct {
+		name, method string
+		all, allow   bool
+	}{
+		{"ForwardAll GET", "GET", true, false},
+		{"pass-through POST", "POST", false, false},
+		{"pass-through POST with Allow", "POST", false, true},
+		{"ForwardAll GET with Allow", "GET", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := classifyCfg()
+			cfg.ForwardAll = tc.all
+			if tc.allow {
+				cfg.Allow = []string{"Proxy-Authorization"}
+			}
+			c, err := Classify(classifyReq(tc.method, h.Clone()), cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.Forward()
+			for _, n := range []string{"Proxy-Authenticate", "Trailer"} {
+				if v, ok := c.Forwarded.Header[n]; ok {
+					t.Errorf("%s forwarded as %q", n, v)
+				}
+			}
+			if _, ok := c.Forwarded.Header["Proxy-Authorization"]; ok != tc.allow {
+				t.Errorf("Proxy-Authorization forwarded = %v, want %v", ok, tc.allow)
+			}
+			if c.Forwarded.Header.Get("X-Keep") != "1" {
+				t.Errorf("X-Keep lost: %q", c.Forwarded.Header)
+			}
+		})
+	}
 }

@@ -120,7 +120,11 @@ func storedHeader(h http.Header, stripSetCookie bool) http.Header {
 	keys.DropHopByHop(out, h["Connection"])
 	// Trailer announces fields that follow a streamed body. A stored body
 	// has none, so the announcement would promise what is never sent.
-	for _, name := range [...]string{"Proxy-Authenticate", "Proxy-Authentication-Info", "Age", "Trailer"} {
+	// Clear-Site-Data, Authentication-Info and Set-Cookie2 speak to the one
+	// client that got the response; replayed, a Clear-Site-Data logs every
+	// visitor out for the TTL (SEC-13 of the v1.2 review).
+	for _, name := range [...]string{"Proxy-Authenticate", "Proxy-Authentication-Info", "Age", "Trailer",
+		"Clear-Site-Data", "Authentication-Info", "Set-Cookie2"} {
 		delete(out, name)
 	}
 	if stripSetCookie {
