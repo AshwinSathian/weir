@@ -27,8 +27,23 @@ func Middleware(e *weir.Engine, origin weir.Origin) func(http.Handler) http.Hand
 			// the idle timeout: closing the body ends the blocked read.
 			stop := context.AfterFunc(r.Context(), func() { _ = resp.Body.Close() })
 			defer stop()
-			_ = WriteResponse(w, resp) // the client is gone; nothing left to tell it
+			if err := WriteResponse(w, resp); err != nil {
+				AbortIfLive(r)
+			}
 		})
+	}
+}
+
+// AbortIfLive ends the handler with http.ErrAbortHandler when the client is
+// still connected. Call it when a response failed after its status line was
+// written: the origin stream broke or a write timed out. Aborting resets
+// the connection (or the HTTP/2 stream) so the client sees a truncated
+// response, not a complete one a downstream cache would store, as
+// httputil.ReverseProxy does. A client that already left has nothing to be
+// told.
+func AbortIfLive(r *http.Request) {
+	if r.Context().Err() == nil {
+		panic(http.ErrAbortHandler)
 	}
 }
 

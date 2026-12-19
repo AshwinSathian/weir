@@ -205,7 +205,7 @@ Errors (all comparable with `errors.Is`):
 | `ErrClosed` | the engine is closed | 503 |
 | `ErrUpgradeNotSupported` | `CONNECT` or protocol upgrade reached `Serve` (FR-UPG-1) | 501 |
 | `context.DeadlineExceeded` | the caller's context expired | 504 |
-| `context.Canceled` | the caller went away | 499 (log hint only; adapters should not write) |
+| `context.Canceled` | the caller went away | 499 (log hint; adapters write the bare status, no body, so access logs record the disconnect) |
 | `ErrInvalidConfig` | returned by `New` only | n/a |
 
 `func StatusCode(err error) int` maps any error to the status above, and to 502 for unknown errors. Shed and circuit-open errors are returned wrapped in `*RetryError{Err, After}`; `func RetryAfter(err error) (time.Duration, bool)` extracts `After` for the adapter's `Retry-After` header.

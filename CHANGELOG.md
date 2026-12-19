@@ -6,6 +6,9 @@ Format: one section per release, newest first. Changes land under "Unreleased" i
 
 ### Changed behavior
 
+- A streamed response whose origin breaks after the status line was sent now resets the client's connection (`http.ErrAbortHandler`) in `weirhttp.Middleware`, `weirhttp.Handler` and the Caddy handler, as `httputil.ReverseProxy` and Caddy's `reverse_proxy` do. Before, the client got a clean end and a cut-off body a browser or downstream cache would keep. New helper `weirhttp.AbortIfLive` for callers that write with `WriteResponse` themselves.
+- `weirhttp.WriteError` and the Caddy handler write the bare status 499 for a client that went away, so access logs record the disconnect; before, net/http logged 200.
+- Caddy: hop-by-hop fields of a 4xx from `next` (`Connection`, `Keep-Alive`, `Trailer` and the fields `Connection` names) no longer reach the `handle_errors` page. A second `weir` handler in the same route logs a warning.
 - Upgrades: only `Upgrade: websocket` (with `Connection: upgrade`) and `CONNECT` go around the engine. Any other `Upgrade` value is ignored and the request is served, cached and limited like a plain one; before, a client could add `Upgrade: anything` to skip the cache, the limiter and the breaker.
 
 ## v1.2.0 (2026-10-22)

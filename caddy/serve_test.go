@@ -271,6 +271,13 @@ func TestForwardedForWarning(t *testing.T) {
 			}
 		})
 	}
+	t.Run("a second weir after this one warns", func(t *testing.T) {
+		// ADP-14: nested engines double cache, limiter and breaker.
+		got := chainWarnings([]caddyhttp.MiddlewareHandler{self, &Handler{Name: "y"}}, self)
+		if len(got) != 1 || !strings.Contains(got[0], `"y"`) {
+			t.Fatalf("warnings = %q, want one naming the inner weir", got)
+		}
+	})
 	t.Run("handlers before weir are ignored", func(t *testing.T) {
 		got := chainWarnings([]caddyhttp.MiddlewareHandler{proxyWith(nil), self}, self)
 		if len(got) != 0 {
@@ -393,6 +400,12 @@ func TestNextErrors4xxIsResponse(t *testing.T) {
 	next := caddyhttp.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
 		if strings.HasPrefix(r.URL.Path, "/missing") {
 			w.Header().Set("Allow", "GET, HEAD")
+			// ADP-14: hop-by-hop fields describe next's connection, not the
+			// handle_errors page.
+			w.Header().Set("Connection", "close, X-Hop")
+			w.Header().Set("X-Hop", "1")
+			w.Header().Set("Keep-Alive", "timeout=5")
+			w.Header().Set("Trailer", "X-Sum")
 			return caddyhttp.Error(http.StatusNotFound, errors.New("file does not exist"))
 		}
 		w.Header().Set("Cache-Control", "max-age=60")
@@ -412,6 +425,11 @@ func TestNextErrors4xxIsResponse(t *testing.T) {
 		}
 		if w.Header().Get("Allow") != "GET, HEAD" || w.Header().Get("Cache-Control") != "" {
 			t.Fatalf("missing%d: header %v, want next's Allow and no Cache-Control", i, w.Header())
+		}
+		for _, name := range []string{"Connection", "X-Hop", "Keep-Alive", "Trailer"} {
+			if v, ok := w.Header()[name]; ok {
+				t.Fatalf("missing%d: hop-by-hop %s %q copied", i, name, v)
+			}
 		}
 	}
 	w := httptest.NewRecorder()
@@ -499,10 +517,15 @@ func TestRewriteBeforeWeirIsHonored(t *testing.T) {
 	}
 }
 
-// NFR-2 / 08 §4: a gone client is not an error route.
+// NFR-2 / 08 §4: a gone client is not an error route, and the access log
+// sees 499 rather than the 200 net/http would send (ADP-13).
 func TestServeErrorClientGone(t *testing.T) {
-	if err := serveError(httptest.NewRecorder(), context.Canceled); err != nil {
+	w := httptest.NewRecorder()
+	if err := serveError(w, context.Canceled); err != nil {
 		t.Fatalf("err = %v", err)
+	}
+	if w.Code != 499 || w.Body.Len() != 0 {
+		t.Fatalf("status %d body %q, want a bare 499", w.Code, w.Body)
 	}
 }
 
@@ -665,5 +688,28 @@ func TestForwardedReplacerLeavesClientAlone(t *testing.T) {
 	}
 	if vars["start_time"] != started || len(vars) != 2 {
 		t.Fatalf("the client's variable table was written: %v", vars)
+	}
+}
+
+// D-R7 (ADP-2 of the v1.2.0 review): next breaking after it sent part of a
+// pass-through body ends the client's response with http.ErrAbortHandler,
+// as Caddy's own reverse_proxy does, instead of a clean end that a browser
+// or downstream cache would take as the whole response.
+func TestTruncatedStreamAborts(t *testing.T) {
+	h, _ := loadServe(t, "")
+	next := caddyhttp.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) error {
+		_, _ = w.Write(make([]byte, 64<<10))
+		w.(http.Flusher).Flush()
+		return errors.New("upstream reset")
+	})
+	r := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "http://example.com/report", strings.NewReader("x"))
+	w := httptest.NewRecorder()
+	var got any
+	func() {
+		defer func() { got = recover() }()
+		_ = h.ServeHTTP(w, r, next)
+	}()
+	if got != http.ErrAbortHandler {
+		t.Fatalf("recovered %v after %d bytes with status %d, want http.ErrAbortHandler", got, w.Body.Len(), w.Code)
 	}
 }
