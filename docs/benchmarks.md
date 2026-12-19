@@ -72,6 +72,25 @@ A scaled-down round on the same day points the same way, but does not place the 
 
 The tail followed the VM's total CPU, for every subject, while the cache stayed well under its 2 cores. The one run where a cache reached its limit (`weirproxy` at 20 250, 2.15 cores) also had the load generator at all of its 3 cores (3.08) and the VM at 5.8 of 6. The load generator costs about 0.14 cores per 1 000 requests a second at 64 KiB, so in round 3's layout it needed close to 3 of its 4 cores at 20 250. On this smaller rig, outside the second repetition (disturbed from its first run), tails started at 4 000 to 6 000 requests a second. Placing the round 3 step needs the 8-CPU rig on a quiet machine. Raw output: [benchmarks/scaled-speed-round-2026-12-19.txt](benchmarks/scaled-speed-round-2026-12-19.txt).
 
+A fuller round on the same 6-CPU layout followed on 2026-12-20: all five subjects, 1 KiB and 64 KiB bodies, five repetitions, the hit-ratio runs and a 100 000-entry fill. It left out the 960 KiB size and the 1 000 000-entry fill, because the load generator alone grew to 5.9 GB of the VM's 7.75 GiB at the 960 KiB step and was killed. The same happened once at a 64 KiB step, so repetition 5 has no `caddy-weir` run. The host's load average was 20 to 30 for most of it, and every repetition failed the drift gate. The 156 timed runs of `caddy-weir`, `weirproxy`, nginx and Varnish whose p99 stayed under vegeta's 10 s timeout, grouped as above:
+
+| Docker VM busy cores | Runs | p99 | Most the cache used |
+|---|---|---|---|
+| under 1.5 | 89 | 0.3 to 32 ms | 0.69 cores |
+| 1.5 to 3 | 46 | 0.9 to 332 ms | 1.03 cores |
+| 3 to 4.5 | 11 | 9 to 802 ms | 0.92 cores |
+| 4.5 or more | 10 | 0.47 to 4.6 s | 1.72 cores |
+
+The pattern holds: those four caches stayed under their 2 cores while the tail grew with the VM's load. Souin used 1.7 of its 2 cores already at 64 KiB and 1 000 requests a second, and ran at its limit above that, as in round 3. The 64 KiB saturation steps broke down at 4 000 to 6 000 requests a second on this rig, so it cannot reach the round 3 step at all. The counts, for the record (round 3, which measured v1.2.0 on the 8-CPU rig, in brackets):
+
+| | `caddy-weir` | `weirproxy` | nginx | Varnish |
+|---|---|---|---|---|
+| memory per object, 100 000 entries | 3 111 B (3 692) | 2 521 B (3 382) | 147 B (140) | 1 273 B (1 080) |
+| hit ratio, zipf | 0.858 (0.860) | 0.859 (0.860) | 0.860 (0.860) | 0.860 (0.860) |
+| hit ratio, scan | 0.663 (0.666) | 0.663 (0.667) | 0.669 (0.669) | 0.672 (0.672) |
+
+The memory figures move by up to 25% in both directions between the rounds, with a different Weir version, VM size and host load, so none of the change is attributed to v1.3. Raw output: [benchmarks/scaled-full-round-2026-12-20-report.txt](benchmarks/scaled-full-round-2026-12-20-report.txt) (the harness report) and [benchmarks/scaled-full-round-2026-12-20-by-rate.txt](benchmarks/scaled-full-round-2026-12-20-by-rate.txt) (every timed run with its CPU figures).
+
 ### v1.3.0 release (2026-12-19)
 
 The reference machine (Apple M4 Pro, 12 cores), Go 1.27.5. Load average 3 to 7 during the runs (an editor and an idle virtual machine stayed open), so it was quieter than a working day but not idle. Test binaries built at the tag `v1.2.0` and at `main` `b60aaac` (the `v1.3.0` code), eight interleaved runs each, `benchstat`. Raw output: [benchmarks/v1.3.0-release-2026-12-19-v1.2.0.txt](benchmarks/v1.3.0-release-2026-12-19-v1.2.0.txt) and [benchmarks/v1.3.0-release-2026-12-19-v1.3.0.txt](benchmarks/v1.3.0-release-2026-12-19-v1.3.0.txt).

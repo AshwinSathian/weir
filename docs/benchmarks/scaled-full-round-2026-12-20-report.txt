@@ -1,0 +1,19 @@
+rep 1: timing rows discarded, control p50 moved 25% (control-1)
+rep 2: timing rows discarded, control p50 moved 69% (control-1)
+rep 3: timing rows discarded, control p50 moved 16% (control-1)
+rep 4: timing rows discarded, control p99 moved 18% (control-1)
+rep 5: timing rows discarded, control p50 moved 18% (control-1)
+| test | subject | reps | p50 / control | p99 / control | p99.9 / control | CPU µs/request | success | origin calls | memory/object | hit ratio |
+|---|---|---|---|---|---|---|---|---|---|---|
+| fill-100000 | caddy-weir | 1 | not available | not available | not available | not available | 1.0000 | not available | 3111 B | not available |
+| fill-100000 | nginx | 1 | not available | not available | not available | not available | 1.0000 | not available | 147 B | not available |
+| fill-100000 | varnish | 1 | not available | not available | not available | not available | 1.0000 | not available | 1273 B | not available |
+| fill-100000 | weirproxy | 1 | not available | not available | not available | not available | 1.0000 | not available | 2521 B | not available |
+| scan | caddy-weir | 1 | not available | not available | not available | not available | 1.0000 | 101223 | not available | 0.663 |
+| scan | nginx | 1 | not available | not available | not available | not available | 1.0000 | 99189 | not available | 0.669 |
+| scan | varnish | 1 | not available | not available | not available | not available | 1.0000 | 98490 | not available | 0.672 |
+| scan | weirproxy | 1 | not available | not available | not available | not available | 1.0000 | 101106 | not available | 0.663 |
+| zipf | caddy-weir | 1 | not available | not available | not available | not available | 1.0000 | 42513 | not available | 0.858 |
+| zipf | nginx | 1 | not available | not available | not available | not available | 1.0000 | 42034 | not available | 0.860 |
+| zipf | varnish | 1 | not available | not available | not available | not available | 1.0000 | 42024 | not available | 0.860 |
+| zipf | weirproxy | 1 | not available | not available | not available | not available | 1.0000 | 42423 | not available | 0.859 |
