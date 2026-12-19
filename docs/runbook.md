@@ -1,6 +1,6 @@
 # Runbook
 
-Updated: 2026-10-22
+Updated: 2026-12-19
 
 For the person running Weir in front of an origin. It covers first deployment, the signals to watch and what to do when each one fires. Setting names are in [01 §6](01-technical-spec.md); the reasoning behind the defaults is in [06](06-threat-model.md). This is not a design document: when it disagrees with 01 to 07, they win.
 
@@ -38,6 +38,8 @@ With `observe/prom` (a separate module):
 Labelled series appear on their first event, so alert on `absent()` as well as `rate()`. Without Prometheus, implement `weir.Observer` (it runs on the request path: keep `Observe` fast) and poll `Engine.Stats()` for in-flight, queued, breaker state and store bytes. Request-derived strings such as `Event.Partition` are never metric labels.
 
 ## 3. Alerts worth having
+
+Two files in `observe/prom` put this section into practice. `alerts.yml` holds Prometheus rules for each bullet below, plus origin gateway failures, store errors, miss-rate anomalies and absent metrics; load it with `rule_files` and check it with `promtool check rules`. `dashboard.json` is a Grafana dashboard over the same metrics (hit ratio, outcomes, origin fetches and their p50 and p99 to headers, limiter, shedding, breaker, stale serving, coalescing, store, purges), with `job` and `instance` variables; import it through Grafana's dashboard import. Both use only the metric names in section 2. Their thresholds are starting points: a site with little traffic needs longer `for` windows.
 
 - The breaker is open for more than a few minutes (`weir_breaker_state == 2`).
 - `weir_shed_total` is nonzero for more than a minute: the origin cannot keep up, or `MaxConcurrent` is set too low for it.

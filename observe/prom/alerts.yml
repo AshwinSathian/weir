@@ -1,0 +1,89 @@
+# Prometheus alert rules for Weir, over the metrics observe/prom exports
+# (docs/04 §9.3) and the runbook's section 3. Thresholds are starting
+# points: tune them to the site's traffic. Each rule names the runbook
+# section to read when it fires.
+#
+# Load with `rule_files: [alerts.yml]` and check with
+# `promtool check rules alerts.yml`. The Caddy adapter adds a `name` label
+# (the weir block's name); the `by` clauses keep it so one engine's alert
+# does not hide another's.
+groups:
+  - name: weir
+    rules:
+      - alert: WeirBreakerOpen
+        expr: max by (job, instance, name) (weir_breaker_state) == 2
+        for: 3m
+        labels:
+          severity: page
+        annotations:
+          summary: Weir's origin breaker has been open for 3 minutes
+          description: Misses get 503 or stale content. Runbook 4.1.
+
+      - alert: WeirShedding
+        expr: sum by (job, instance, name) (rate(weir_shed_total[5m])) > 0
+        for: 1m
+        labels:
+          severity: warn
+        annotations:
+          summary: Weir is refusing requests with 503 and Retry-After
+          description: The origin cannot keep up or MaxConcurrent is too low for it. Runbook 4.1 and 4.8.
+
+      - alert: WeirOriginGatewayFailures
+        expr: |
+          sum by (job, instance, name) (rate(weir_origin_fetches_total{result=~"error|gateway_failure"}[5m]))
+            / sum by (job, instance, name) (rate(weir_origin_fetches_total[5m])) > 0.05
+          and sum by (job, instance, name) (rate(weir_origin_fetches_total[5m])) > 0.2
+        for: 5m
+        labels:
+          severity: warn
+        annotations:
+          summary: More than 5% of origin fetches end in a transport error, 502, 503 or 504
+          description: The breaker counts the same failures. Runbook 4.1.
+
+      - alert: WeirServingThroughOutage
+        expr: sum by (job, instance, name) (rate(weir_stale_served_total{reason=~"sie|circuit-open|shed"}[5m])) > 0
+        for: 5m
+        labels:
+          severity: warn
+        annotations:
+          summary: Weir is serving stale content because the origin failed
+          description: Clients see old content. Runbook 4.1.
+
+      - alert: WeirStoreErrors
+        expr: sum by (job, instance, name) (rate(weir_store_errors_total[5m])) > 0
+        for: 5m
+        labels:
+          severity: warn
+        annotations:
+          summary: The store reports unavailable
+          description: Remote stores only; lookups become misses and purges may not reach every node. Runbook 4.6.
+
+      - alert: WeirMissRateAnomaly
+        expr: sum by (job, instance, name) (increase(weir_miss_rate_anomalies_total[10m])) > 0
+        labels:
+          severity: info
+        annotations:
+          summary: One path is missing far more often than the rest
+          description: A cache-busting flood or a new uncacheable route. Runbook 4.4.
+
+      - alert: WeirHitRatioHalved
+        expr: |
+          (sum by (job, instance, name) (rate(weir_requests_total{outcome="hit"}[30m]))
+            / sum by (job, instance, name) (rate(weir_requests_total[30m])))
+          < 0.5 * (sum by (job, instance, name) (rate(weir_requests_total{outcome="hit"}[30m] offset 1w))
+            / sum by (job, instance, name) (rate(weir_requests_total[30m] offset 1w)))
+        for: 30m
+        labels:
+          severity: info
+        annotations:
+          summary: The hit ratio is under half of the same time last week
+          description: A deploy changed headers, a purge ran, or the key fragments (cookies, query strings). Runbook 4.2.
+
+      - alert: WeirMetricsAbsent
+        expr: absent(weir_requests_total)
+        for: 10m
+        labels:
+          severity: info
+        annotations:
+          summary: No Weir request metrics are being scraped
+          description: Labelled series appear on their first event; an engine with no traffic also shows this.
