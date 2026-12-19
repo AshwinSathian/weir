@@ -179,6 +179,7 @@ func TestCorrectedInitialAge(t *testing.T) {
 		{"absent Age is response_delay", "", req, 2 * time.Second},
 		{"negative Age is ignored", "-5", req, 2 * time.Second},
 		{"non-digit Age is ignored", "abc", req, 2 * time.Second},
+		{"quoted Age is ignored", `"60"`, req, 2 * time.Second}, // RFC 9111 §5.1: Age is delta-seconds, never a quoted-string
 		{"list-based Age uses the first member", "30, 40", req, 32 * time.Second},
 		{"huge Age clamps to the delta-seconds ceiling", "99999999999999", req, maxDelta*time.Second + 2*time.Second},
 		{"response before request clamps the delay to zero", "10", respTime.Add(time.Second), 10 * time.Second},

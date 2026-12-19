@@ -204,6 +204,9 @@ func TestRedirect302NeedsExplicitFreshness(t *testing.T) {
 		{"302 with only Last-Modified is not stored", 302, []string{"Last-Modified", lm}, false},
 		{"307 with only public is not stored", 307, []string{"Cache-Control", "public"}, false},
 		{"301 with only Last-Modified is stored heuristically", 301, []string{"Last-Modified", lm}, true},
+		// FR-TCC-2: a targeted field replaces Expires, so a targeted field
+		// with no freshness of its own leaves the 302 without any.
+		{"302 with Expires under a targeted field is not stored", 302, []string{"Expires", testRespTime.Add(time.Minute).Format(http.TimeFormat), "Cdn-Cache-Control", "public=?0"}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := storability(cfg, classifiedGET("/", false), originResp(tc.status, tc.kv...), nil, testRespTime)
@@ -214,6 +217,27 @@ func TestRedirect302NeedsExplicitFreshness(t *testing.T) {
 				t.Errorf("reason = %q, want no-freshness", d.reason)
 			}
 		})
+	}
+}
+
+// FR-STO-14: identity is the absence of a coding in any letter case, so it
+// adds no Accept-Encoding variant; any other coding does.
+func TestContentEncodingIdentityAnyCase(t *testing.T) {
+	cfg := storableConfig(t, nil)
+	for _, tc := range []struct {
+		ce   string
+		vary bool
+	}{
+		{"identity", false},
+		{"IDENTITY", false},
+		{"Identity, identity", false},
+		{"gzip", true},
+		{"identity, br", true},
+	} {
+		d := storability(cfg, classifiedGET("/", false), originResp(200, "Cache-Control", "max-age=60", "Content-Encoding", tc.ce), nil, testRespTime)
+		if got := slices.Contains(d.varyNames, "Accept-Encoding"); got != tc.vary {
+			t.Errorf("Content-Encoding %q: Accept-Encoding variant = %v, want %v", tc.ce, got, tc.vary)
+		}
 	}
 }
 

@@ -20,6 +20,13 @@ import (
 // while the origin is held, then releases it, and returns what each got.
 func overHerd(t *testing.T, h http.Header, n int, req func(i int) *weir.Request) (calls int, bodies []int64, collapsed int) {
 	t.Helper()
+	return overHerdThen(t, h, n, req, nil)
+}
+
+// overHerdThen is overHerd with held run once every request is waiting and
+// before the origin answers.
+func overHerdThen(t *testing.T, h http.Header, n int, req func(i int) *weir.Request, held func(*weir.Engine)) (calls int, bodies []int64, collapsed int) {
+	t.Helper()
 	gate := make(chan struct{})
 	var count atomic.Int32
 	o := testorigin.NewChecked(t, 64, 16)
@@ -54,6 +61,9 @@ func overHerd(t *testing.T, h http.Header, n int, req func(i int) *weir.Request)
 		}()
 	}
 	synctest.Wait()
+	if held != nil {
+		held(e)
+	}
 	close(gate)
 	for _, ch := range chs {
 		r := <-ch
@@ -96,6 +106,28 @@ func TestSharedStreamOnlyWhenStorable(t *testing.T) {
 			})
 		})
 	}
+}
+
+// FR-COA-10, FR-PRG-7, T-10: a hard purge after the leader's request went
+// out and before its headers arrived means a waiter may have asked after the
+// purge, so the live stream is shared with nobody; each waiter fetches its
+// own copy.
+func TestSharedStreamNotSharedAfterPurge(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		calls, bodies, collapsed := overHerdThen(t, nil, 4, func(int) *weir.Request { return getReq("/big") }, func(e *weir.Engine) {
+			if err := e.Purge(t.Context(), weir.Purge{Mode: weir.PurgeHard, URLs: []string{"https://example.com/big"}}); err != nil {
+				t.Fatal(err)
+			}
+		})
+		for i, b := range bodies {
+			if b != 3<<20 {
+				t.Fatalf("request %d read %d bytes, want the whole body", i, b)
+			}
+		}
+		if calls != 4 || collapsed != 0 {
+			t.Fatalf("calls %d, collapsed %d; want 4 and 0 after the purge", calls, collapsed)
+		}
+	})
 }
 
 // FR-COA-10, FR-KEY-7: a follower shares the stream only when it asked for

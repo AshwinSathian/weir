@@ -212,9 +212,13 @@ func TestDecodeRejects(t *testing.T) {
 		{"status with trailing bytes", with(field(nil, 0x01, 200&0x7f|0x80, 1, 0)), 100},
 		{"empty status", with(field(nil, 0x01)), 100},
 		{"status over 999", with(field(nil, 0x01, 0xe8, 0x07)), 100},
-		{"header value count beyond the field", with(field(nil, 0x0F, 1, 'a', 0xff, 0xff, 0x03)), 100},
-		{"header value beyond the field", with(field(nil, 0x0F, 1, 'a', 1, 5, 'x')), 100},
-		{"header field with trailing bytes", with(field(nil, 0x0F, 1, 'a', 1, 1, 'x', 'y')), 100},
+		// The name is canonical in these rows, so the check under test is
+		// the one that rejects them, not the canonical-name check.
+		{"header value count beyond the field", with(field(nil, 0x0F, 1, 'A', 0xff, 0xff, 0x03)), 100},
+		{"header value beyond the field", with(field(nil, 0x0F, 1, 'A', 1, 5, 'x')), 100},
+		{"header value one byte beyond the field", with(field(nil, 0x0F, 1, 'A', 1, 2, 'x')), 100},
+		{"header name beyond the field", with(field(nil, 0x0F, 2, 'A')), 100},
+		{"header field with trailing bytes", with(field(nil, 0x0F, 1, 'A', 1, 1, 'x', 'y')), 100},
 		{"header names out of order", with(header("B", "1"), header("A", "1")), 100},
 		{"duplicate header name", with(header("A", "1"), header("A", "2")), 100},
 		{"empty header name", with(header("", "1")), 100},

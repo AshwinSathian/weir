@@ -210,6 +210,7 @@ func TestClassifyConditionalsParsed(t *testing.T) {
 		{"empty value is no tags", []string{""}, nil},
 		{"separators only is no tags", []string{" , ,"}, nil},
 		{"W/ without quote ignored", []string{`W/a`}, nil},
+		{"DEL inside a tag ignored", []string{"\"a\x7fb\""}, nil}, // RFC 9110 §8.8.3: etagc excludes 0x7f
 		{"over MaxKeyedHeaderBytes ignored", []string{strings.Repeat(`"",`, 400)}, nil},
 	}
 	for _, tt := range tests {
@@ -233,6 +234,26 @@ func TestClassifyConditionalsParsed(t *testing.T) {
 				t.Fatal("client conditionals forwarded")
 			}
 		})
+	}
+}
+
+// NFR-3, P5: the partition string is bounded whatever the path length, and
+// the bound keeps its prefix so two long paths that share one still share a
+// partition.
+func TestClassifyPartitionBounded(t *testing.T) {
+	for _, n := range []int{maxPartitionBytes, 2000} {
+		r := classifyReq("GET", nil)
+		r.Path = "/" + strings.Repeat("a", n)
+		c, err := Classify(r, classifyCfg())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(c.Partition) != maxPartitionBytes {
+			t.Fatalf("path %d bytes: partition %d bytes, want %d", n+1, len(c.Partition), maxPartitionBytes)
+		}
+		if !strings.HasPrefix(c.Partition, c.Origin+"/aaa") {
+			t.Fatalf("partition %q lost its prefix", c.Partition[:40])
+		}
 	}
 }
 
