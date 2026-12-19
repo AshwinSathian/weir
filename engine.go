@@ -125,6 +125,7 @@ func New(cfg Config) (*Engine, error) {
 	}
 	warnForwarding(c)
 	e := &Engine{cfg: c, kcfg: keysConfig(&c), sg: newStoreGuard(c.Store, c.Timeouts.Store, c.Observer), ownStore: own, cr: newCookieReport(&c), closeDone: make(chan struct{})}
+	e.sg.spawn = e.goBackground
 	e.kcfgWarm, e.kcfgPurge = e.kcfg, e.kcfg
 	e.experimentsKeys()
 	e.exactInvalidation = e.sg.fetches != nil && !e.sg.remote && len(c.Key.Headers) == 0 && len(c.Key.Cookies) == 0 && e.kcfg.Assign == nil

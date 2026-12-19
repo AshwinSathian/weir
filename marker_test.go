@@ -300,3 +300,51 @@ func TestServerErrorLeavesResponseInPlace(t *testing.T) {
 		}
 	})
 }
+
+// FR-STO-12, PERF-2: behind a hit-for-miss marker, a response whose headers
+// already refuse storage (private here) streams from its headers on, where
+// it was read whole first on every request. One whose headers allow storage
+// is still read and stored, so a URI that becomes cacheable is cached at
+// once.
+func TestMarkerStreamsUnstorableResponse(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newEngine(t, cacheCfg)
+		defer closeEngine(t, e)
+		cc := "private"
+		origin := func(gate <-chan struct{}) weir.Origin {
+			return weir.OriginFunc(func(ctx context.Context, _ *weir.Request) (*weir.Response, error) {
+				return &weir.Response{StatusCode: 200, Header: http.Header{"Cache-Control": {cc}},
+					Body: &gatedBody{head: bytes.NewReader(make([]byte, 1024)), gate: gate, ctx: ctx}}, nil
+			})
+		}
+		done := make(chan struct{})
+		close(done)
+		serve(t, e, getReq("/p"), origin(done)) // leaves the marker
+
+		gate := make(chan struct{})
+		got := make(chan *weir.Response, 1)
+		go func() {
+			resp, err := e.Serve(t.Context(), getReq("/p"), origin(gate))
+			if err != nil {
+				t.Error(err)
+			}
+			got <- resp
+		}()
+		synctest.Wait()
+		var resp *weir.Response
+		select {
+		case resp = <-got:
+		default:
+			t.Fatal("Serve behind the marker waited for the whole unstorable body")
+		}
+		close(gate)
+		_, _ = io.Copy(io.Discard, resp.Body)
+		resp.Body.Close()
+
+		cc = "max-age=60"
+		serve(t, e, getReq("/p"), origin(done))
+		if resp, _ := serve(t, e, getReq("/p"), origin(done)); !resp.Cache.Hit {
+			t.Fatal("a response that became storable behind the marker was not stored")
+		}
+	})
+}
