@@ -194,7 +194,7 @@ Entry template for new sessions:
 
 ## 2026-12-19 · after v1.3.1 · done
 - Branch / PR: #183, #184, #185, #186, #187 merged; this pull request updates the branch rules
-- Done: the 64 KiB p99 disclosure traced to the load step, not Weir (benchmarks.md, README, compare page); `p99-by-rate.sh`, and `speed.sh` records load generator and Docker VM CPU; the harness builds every Caddy subject on Caddy 2.11.9; a scaled-down speed round recorded as an observation; the timer tie in `TestClientFloodWithoutCap` removed. Branches `release/v1.0.0` to `release/v1.3.0` deleted on GitHub at the owner's request, through the admin bypass of `protect-release-branches`; their tags stay. Only the latest release branch is kept from now on (release.md, CLAUDE.md).
+- Done: the 64 KiB p99 disclosure traced to the load step, not Weir (benchmarks.md, README, compare page); `p99-by-rate.sh`, and `speed.sh` records load generator and Docker VM CPU; the harness builds every Caddy subject on Caddy 2.11.9; a scaled-down speed round recorded as an observation; the timer tie in `TestClientFloodWithoutCap` removed. Branches `release/v1.0.0` to `release/v1.3.0` deleted on GitHub at the owner's request, through the admin bypass of `protect-release-branches`; their tags stay. `release/v1.3.1` deleted too, at the owner's request: release branches are deleted once their release is out (release.md, CLAUDE.md).
 - Tests: CI green on every pull request; the flood test fix passed 600 local runs; the scaled round failed the drift gate in every repetition and is not a result.
 - Deviations: both rulesets list the admin role as an "always" bypass, which release.md and CLAUDE.md said they did not; both now say so.
 - Follow-ups: place the 20 250 step on the 8-CPU rig on a quiet machine.
