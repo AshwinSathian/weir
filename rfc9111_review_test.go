@@ -89,7 +89,9 @@ func TestNotModifiedWeakTagKeepsStrongValidator(t *testing.T) {
 }
 
 // RFC 9110 §15.3.5, NFR-2: a 204 has no content. A body a custom Origin
-// sends with one is not stored and never replayed on a hit.
+// sends with one is not stored, never replayed on a hit, and not passed to
+// the adapter on the miss either: net/http refuses to write it, and the
+// adapter would reset the connection (branch review of v1.3).
 func TestNoContentBodyNotStored(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		o := testorigin.NewChecked(t, 64, 16)
@@ -99,7 +101,9 @@ func TestNoContentBodyNotStored(t *testing.T) {
 		e := newEngine(t, cacheCfg)
 		defer closeEngine(t, e)
 
-		serve(t, e, getReq("/k"), o)
+		if resp, body := serve(t, e, getReq("/k"), o); resp.Cache.Hit || body != "" || resp.Header.Get("Content-Length") != "" {
+			t.Fatalf("miss: %q hit=%v Content-Length %q, want no body and no length", body, resp.Cache.Hit, resp.Header.Get("Content-Length"))
+		}
 		resp, body := serve(t, e, getReq("/k"), o)
 		if !resp.Cache.Hit || resp.StatusCode != http.StatusNoContent || body != "" {
 			t.Fatalf("hit: %d %q hit=%v, want an empty 204 hit", resp.StatusCode, body, resp.Cache.Hit)

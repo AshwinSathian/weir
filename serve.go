@@ -606,8 +606,12 @@ func (e *Engine) respond(c *keys.Classified, fr *flightResult) *Response {
 		return e.fromEntry(c, fr.entry, time.Now(), fr.ci)
 	}
 	switch {
-	case c.Head:
-		closeBody(resp) // an over-size or event-stream body is canceled, not downloaded
+	case c.Head || !hasBody(resp.StatusCode):
+		// An over-size or event-stream body is canceled, not downloaded. A
+		// 204 or 304 that a custom Origin sent with a body loses it here,
+		// as the stored entry does (entry.go); net/http refuses to write
+		// one, which the adapters turn into a reset (RFC 9110 §15.3.5).
+		closeBody(resp)
 		resp.Body = http.NoBody
 	case !fr.over && !fr.stream && len(fr.body) > 0:
 		bb := &storedBody{}
