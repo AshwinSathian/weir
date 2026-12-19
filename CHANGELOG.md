@@ -4,6 +4,8 @@ Format: one section per release, newest first. Changes land under "Unreleased" i
 
 ## Unreleased
 
+- Every module retracts its release candidates (`-rc.N`). The retraction takes effect with the next release of each module; `go get` then warns anyone still on a candidate.
+
 ## v1.3.0 (2026-12-19)
 
 Fixes for an adversarial review of v1.2.0: a leak of 5xx responses to coalesced followers, purges that a store outage could lose, an `Upgrade` bypass, truncated streams served as complete, Caddy route groups crossing between fetches, breaker and limiter fairness, shared-stream memory, Valkey store accounting, and config values that could never take effect. Several behaviors change; each entry under "Changed behavior" says what changed and why.
