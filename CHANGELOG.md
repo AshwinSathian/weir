@@ -4,6 +4,10 @@ Format: one section per release, newest first. Changes land under "Unreleased" i
 
 ## Unreleased
 
+### Changed behavior
+
+- Stale-while-revalidate: a request with `Authorization` or a request `no-store`, which may not start the background refresh, validates in the foreground instead of being served the stale entry. Before, traffic that always carried `Authorization` kept an entry stale for its whole window with no refresh at all. With `only-if-cached` it is still served stale.
+
 ## v1.2.0 (2026-10-22)
 
 Over-size responses shared among waiting clients, coalescing across nodes and a local tier for the Valkey store, Go 1.26 support, and fixes for the scenarios the second comparison round showed Weir losing. Four defaults change; each entry under "Changed behavior" gives the way back.

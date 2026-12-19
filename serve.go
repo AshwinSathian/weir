@@ -388,6 +388,12 @@ func (e *Engine) cacheable(ctx context.Context, c *keys.Classified, origin Origi
 			forcesValidation(&c.ReqCC, httpcc.CurrentAge(lk.entry, now), -staleness) {
 			st, lk.fwd = httpcc.NeedsValidation, FwdRequest // RFC 9211 §2.2 fwd=request
 		}
+		// D-R2, RFC 5861 §3: stale is served only while a revalidation runs,
+		// and these requests may not start one (the early-refresh gate, T-8,
+		// T-31), so they validate in the foreground.
+		if st == httpcc.StaleSWR && (c.Authorized || c.ReqCC.NoStore) && !c.ReqCC.OnlyIfCached {
+			st = httpcc.NeedsValidation
+		}
 		switch st {
 		case httpcc.Fresh:
 			e.maybeEarlyRefresh(ctx, c, lk, -staleness, origin)

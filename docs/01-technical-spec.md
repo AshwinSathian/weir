@@ -1,7 +1,7 @@
 # Weir technical specification
 
 Status: v1.0, implemented through Phase 3 (first approved for Phase 0 and Phase 1; later phases added in §13, §14 and docs 08 and 10)
-Date: 2026-10-23
+Date: 2026-12-19
 Owner: Ashwin Sathian
 Module: `github.com/AshwinSathian/weir`
 Supersedes: the interface sketch in [00-design-doc.md §7.2](00-design-doc.md)
@@ -312,7 +312,7 @@ A response is stored only if all of the following hold. Each failed check increm
 
 ### 5.8 Stale serving and errors (T6.6)
 
-- FR-STL-1. Stale-while-revalidate: a stale entry whose staleness is within its SWR window is served immediately and a background refresh is started (if none is in flight for the key), except for a request that carries `Authorization` or a `no-store` directive, for the reasons in FR-FRS-6; such a request is still served the stale entry. SWR is permitted by the response's `stale-while-revalidate`, or by `Freshness.DefaultStaleWhileRevalidate` when the response has none of `stale-while-revalidate`, `must-revalidate`, `proxy-revalidate`, `no-cache`, `s-maxage`.
+- FR-STL-1. Stale-while-revalidate: a stale entry whose staleness is within its SWR window is served immediately and a background refresh is started (if none is in flight for the key), except for a request that carries `Authorization` or a `no-store` directive, which may not start the refresh for the reasons in FR-FRS-6. Since v1.3 such a request validates in the foreground (decision D-R2, RFC 5861 §3: stale is served only while a revalidation runs); before, it was served the stale entry with no refresh at all, so traffic that always carried `Authorization` kept an entry stale for its whole window. With `only-if-cached` it is still served the stale entry. SWR is permitted by the response's `stale-while-revalidate`, or by `Freshness.DefaultStaleWhileRevalidate` when the response has none of `stale-while-revalidate`, `must-revalidate`, `proxy-revalidate`, `no-cache`, `s-maxage`.
 - FR-STL-2. Stale-if-error: on an error condition, a stale entry whose staleness is within its SIE window is served. Error conditions are: origin-health failure, status 500, breaker open, shed, and follower coalesce timeout. SIE is permitted by the response's `stale-if-error`, or by `Freshness.DefaultStaleIfError` when the response has none of `stale-if-error`, `must-revalidate`, `proxy-revalidate`, `no-cache`, `s-maxage`. Each default is decided on its own: an origin `stale-while-revalidate` does not suppress `DefaultStaleIfError`, and the reverse.
 - FR-STL-3. Stale serving is forbidden for entries with `must-revalidate`, `proxy-revalidate`, or unqualified `no-cache`. `s-maxage` without an explicit stale directive also forbids it. An explicit origin `stale-while-revalidate` or `stale-if-error` is honored alongside `s-maxage`: the origin named a stale window for this response, which is more specific than the `proxy-revalidate` semantics `s-maxage` carries by implication (RFC 9111 §5.2.2.10), and `s-maxage=N, stale-while-revalidate=M` is the common way origins ask shared caches for exactly that. An explicit `proxy-revalidate` is the origin forbidding it, so it wins.
 - FR-STL-4. A `must-revalidate` or `proxy-revalidate` entry whose validation cannot complete (origin-health failure, shed, or breaker open) yields `ErrMustRevalidate` (504), per RFC 9111 §5.2.2.2. When the origin itself answered with a 5xx response, that response is passed through instead.
