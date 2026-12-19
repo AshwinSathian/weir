@@ -1,3 +1,5 @@
+github.com/AshwinSathian/weir v1.3.1-rc.1 h1:GvwxnL36xclMvp89ToVKzzN/m0XhoN8O0RPtS794Cvo=
+github.com/AshwinSathian/weir v1.3.1-rc.1/go.mod h1:0IszIHEWFf9UWF49TDT/nL5Z5/COMI9y9+j6zkvkSRM=
 github.com/google/go-cmp v0.7.0 h1:wk8382ETsv4JYUZwIsn6YpYiWiBsYLSJiTsyBybVuN8=
 github.com/google/go-cmp v0.7.0/go.mod h1:pXiqmnSA92OHEEa9HXL2W4E7lf9JzCmGVUdgjX3N/iU=
 github.com/onsi/gomega v1.42.1 h1:iN1rCUX+44NZ1Dc97MPoeFYbFR0vh8zxoxMFwKdyZ6I=
