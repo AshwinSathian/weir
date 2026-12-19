@@ -4,6 +4,12 @@ Format: one section per release, newest first. Changes land under "Unreleased" i
 
 ## Unreleased
 
+### Changed behavior (breaker, limiter, shared streams)
+
+- Breaker: when nothing in the window succeeded and fewer than `MinPartitions` paths failed, the breaker opens for those paths only. Other paths are still fetched, and the first success closes it. Before, one path answering 503 with nobody else asking opened the breaker for the whole site. Way back: `MinPartitions: 1`.
+- Breaker: during the half-open ramp, a probe failing after another path's probe succeeded reopens the breaker only once `MinPartitions` paths' probes have failed in that period.
+- Breaker: a request with a body is never a half-open probe; while half-open it gets `ErrCircuitOpen`. Four clients stalling their uploads held the single probe and kept a recovered origin behind an open breaker.
+
 ## v1.2.0 (2026-10-22)
 
 Over-size responses shared among waiting clients, coalescing across nodes and a local tier for the Valkey store, Go 1.26 support, and fixes for the scenarios the second comparison round showed Weir losing. Four defaults change; each entry under "Changed behavior" gives the way back.

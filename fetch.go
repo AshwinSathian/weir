@@ -325,6 +325,11 @@ func fetchReason(class limiter.Class, pass bool) string {
 // cap a flood of distinct keys during a slow probe would park a flight each.
 // One past the cap is refused at once, as every request was before v1.1.
 func (e *Engine) breakerAdmit(ctx context.Context, c *keys.Classified, class limiter.Class, patient bool) (breaker.Probe, error) {
+	if c.HasBody {
+		// FR-CB-4, T-39: a client can stall its body, so the fetch is never
+		// a verdict on the origin and must not hold a half-open probe.
+		return e.cb.AllowPlain(c.PartitionH)
+	}
 	if class != limiter.Foreground || !patient {
 		probe, err := e.cb.AllowFor(c.PartitionH)
 		// Only a client's fetch may be the first probe of a half-open
