@@ -45,7 +45,7 @@ func TestObserverPanicIsNotAnOriginError(t *testing.T) {
 					}
 					body, _ := io.ReadAll(resp.Body)
 					resp.Body.Close()
-					if resp.StatusCode != 200 || string(body) != "ok" {
+					if resp.StatusCode != http.StatusOK || string(body) != "ok" {
 						t.Fatalf("request %d: %d %q", i, resp.StatusCode, body)
 					}
 				}

@@ -47,9 +47,9 @@ func TestKeyGenerationChangesWithForwarding(t *testing.T) {
 func TestKeyGenerationStableAcrossKeyOnlySettings(t *testing.T) {
 	base := weir.Config{}.KeyGeneration()
 	for name, c := range map[string]weir.Config{
-		"Key.Headers":    {Key: weir.KeyConfig{Headers: []string{"Accept-Language"}}},
-		"Key.QueryDrop":  {Key: weir.KeyConfig{QueryDrop: weir.TrackingParams()}},
-		"Limiter":        {Limiter: weir.LimiterConfig{MaxConcurrent: 8}},
+		"Key.Headers":   {Key: weir.KeyConfig{Headers: []string{"Accept-Language"}}},
+		"Key.QueryDrop": {Key: weir.KeyConfig{QueryDrop: weir.TrackingParams()}},
+		"Limiter":       {Limiter: weir.LimiterConfig{MaxConcurrent: 8}},
 	} {
 		if c.KeyGeneration() != base {
 			t.Errorf("%s changes the digest", name)

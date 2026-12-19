@@ -16,9 +16,15 @@ Format: one section per release, newest first. Changes land under "Unreleased" i
 
 - `Purge` by URL: a URL without a query also purges every spelling and query of its path. `/article/`, `//article`, `/x/../article`, `/%61rticle`, `/article;v=1` and `/article?ref=x` were entries of their own that a purge of `/article` left fresh. A URL with a query still purges that URI only. Each entry carries one more tag, and a hard purge of a URL without a query writes two hard epochs toward the memory store's `MaxHardEpochs`. Entries stored by an earlier version are reached by their exact URI only.
 
+- A buffered miss carries `Content-Length` (the length of the body read), so `weirhttp` writes it in one piece instead of flushing 32 KiB chunks of a body that has already arrived.
+
 ### Added
 
 - `Engine.Mode()` returns the incident mode in effect and when it reverts.
+
+### Performance
+
+- `weirhttp`: a hit through `Handler` or `Middleware` with eight origin header fields and a 64 KiB body went from 21 allocations and 2,480 B to 14 and 1,544 B (`BenchmarkHandlerHit`, new). `WriteResponse` copies the header into `w.Header()` without cloning it first, and `Middleware` registers its client-gone hook only for a body that still streams from the origin.
 
 ## v1.2.0 (2026-10-22)
 

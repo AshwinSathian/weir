@@ -1,10 +1,8 @@
 package weir
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"io"
 	"maps"
 	"net/http"
 	"slices"
@@ -587,7 +585,14 @@ func (e *Engine) respond(c *keys.Classified, fr *flightResult) *Response {
 		closeBody(resp) // an over-size or event-stream body is canceled, not downloaded
 		resp.Body = http.NoBody
 	case !fr.over && !fr.stream && len(fr.body) > 0:
-		resp.Body = io.NopCloser(bytes.NewReader(fr.body))
+		bb := &storedBody{}
+		bb.Reset(fr.body)
+		resp.Body = bb
+		// The whole body is in memory, so its length is known: with it the
+		// adapter writes the response in one piece instead of flushing
+		// chunks of a body that has already arrived (review PERF-11). The
+		// map is this response's own; the stored entry has a clone.
+		resp.Header["Content-Length"] = []string{strconv.Itoa(len(fr.body))}
 	}
 	return e.finish(resp, fr.ci)
 }
