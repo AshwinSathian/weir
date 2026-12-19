@@ -29,6 +29,38 @@ make load
 
 Store the raw output next to the table when a run adds a row, so `benchstat old.txt new.txt` works without rerunning the old commit.
 
+### Where the 64 KiB p99 tail comes from (2026-12-19)
+
+The README disclosed that at its top 64 KiB rate in round 3, `caddy-weir` had a p99 84 times the control's. That figure stands, but the tail is not Weir's. It comes from the 20 250 requests a second step, where every subject's p99 jumps to 5 to 180 times its median at 13 500, and the cache is not the bottleneck there.
+
+Median p99 across the five repetitions of round 3 (run `speed-20261022T204221Z`), 64 KiB hits, cache held to 2 cores:
+
+| Rate (requests/s) | `caddy-weir` | `weirproxy` | nginx | Varnish |
+|---|---|---|---|---|
+| 1 000 | 2.0 ms | 2.1 ms | 2.3 ms | 1.8 ms |
+| 4 000 | 1.5 ms | 2.0 ms | 2.0 ms | 1.9 ms |
+| 13 500 | 1.6 ms | 1.7 ms | 1.7 ms | 1.7 ms |
+| 20 250 | 27.7 ms (9.3 to 137) | 89.9 ms (6.3 to 132) | 17.0 ms (9.6 to 301) | 24.1 ms (9.0 to 41) |
+
+- Up to 13 500 requests a second, `caddy-weir` is level with nginx and Varnish.
+- At 20 250, all four collapse, and the spread between repetitions of one subject is wider than the spread between subjects. The 84 times is `caddy-weir`'s 133 ms in repetition 1 against the control's median p99 of 1.59 ms. The control is `caddy-nocache` at 1 KiB and 2 000 requests a second, so the two runs differ in rate and size as well as subject. The 13 times for `weirproxy` is one repetition out of a range of 4 to 83 times.
+- At 20 250 the cache container used 0.81 to 0.88 of its 2 cores (`weirproxy` 0.67 to 0.75, nginx 0.77 to 0.86). The cache had CPU to spare. That step moves 1.3 GB a second through Docker Desktop's network, and the cost of that traffic outside the container's cgroup is not measured. The likely limit is the network or the load generator, not the subjects.
+- Souin is the exception: it held 1.94 to 1.95 cores from 6 000 requests a second on, so its tail is its own.
+
+A CPU profile of the same path confirms that Weir adds almost nothing to a 64 KiB hit. Caddy v2.11.9 with `weir` and `weir/caddy` v1.3.1 served 64 KiB hits from 1 000 warmed keys on macOS loopback, 32 closed-loop clients, 84 000 requests a second; the profile ran 20 s from Caddy's admin endpoint. Share of CPU:
+
+| Where | Share |
+|---|---|
+| socket `write` and `read` system calls (`net/http`) | 88% |
+| scheduler (`kevent`, `usleep`, condition variables) | 10% |
+| garbage collector | 0.3% |
+| `(*Engine).Serve`, the whole Weir engine on a hit | 0.15% |
+| memory store `Get` | 0.01% |
+
+Hits carry `Content-Length` and are written with one `io.Copy` of the stored body, so no chunked encoding is involved. The machine was not quiet (load average about 13), so the absolute times are not comparable with other runs; the shares are what this measures. Raw output: [benchmarks/caddy-weir-64k-p99-2026-12-19-by-rate.txt](benchmarks/caddy-weir-64k-p99-2026-12-19-by-rate.txt) (from `bench/compare/p99-by-rate.sh`) and [benchmarks/caddy-weir-64k-p99-2026-12-19-profile.txt](benchmarks/caddy-weir-64k-p99-2026-12-19-profile.txt) (`pprof -top -cum`; the repository ignores `*.pprof` files).
+
+What this does not settle: where the 20 250 step saturates. Round 3 recorded only the cache container's CPU. `speed.sh` now also records the load generator's CPU and the Docker VM's busy CPU around every run (`<test>.load`), and `p99-by-rate.sh` prints them, so the next round answers it. A timing round that passes the drift gate of 11 §6 is still needed before any latency comparison is published.
+
 ### v1.3.0 release (2026-12-19)
 
 The reference machine (Apple M4 Pro, 12 cores), Go 1.27.5. Load average 3 to 7 during the runs (an editor and an idle virtual machine stayed open), so it was quieter than a working day but not idle. Test binaries built at the tag `v1.2.0` and at `main` `b60aaac` (the `v1.3.0` code), eight interleaved runs each, `benchstat`. Raw output: [benchmarks/v1.3.0-release-2026-12-19-v1.2.0.txt](benchmarks/v1.3.0-release-2026-12-19-v1.2.0.txt) and [benchmarks/v1.3.0-release-2026-12-19-v1.3.0.txt](benchmarks/v1.3.0-release-2026-12-19-v1.3.0.txt).
@@ -420,7 +452,7 @@ Every figure about Varnish, nginx and cache-handler below comes from our own run
 - No maintainer of Varnish, nginx or cache-handler has reviewed the configuration used for their project (11 R4). We have been wrong three times so far, each time against the other project and each time found by our own review before publication. Round 1: nginx and the control answered 502 from port exhaustion in our containers, and the Varnish tuned tier lacked the rule from its grace guide that abandons a failed background fetch. Round 2: cache-handler's tuned tier ran the Otter storage at its default size of 10,000, which evicted stored URLs and showed up as 7,435 origin calls in `sync-expiry` where the same tier with room makes 5,000.
 - Each script ran once, on 2026-10-22, at harness commit `0147a80`, which every result file records: one invocation of `run.sh` for every subject and both tiers, then `probes.sh`, `conformance.sh` and `speed.sh`, with `WEIR_VERSION=v1.2.0`. `bench/compare` last changed at `66e651b`, so it is the same at both commits. Round 2 was stitched from 22 invocations at two harness commits; this round has no such seam.
 - The `origin` control (the runner against the origin with nothing in between) ran every scenario too. In all 50 of its rows that carry requests the origin counted exactly the requests the runner sent (the other 3 are `purge-herd`, which the origin cannot run).
-- The speed and memory pillar (11 §5.5) ran, and only its counts are published: memory per object, hit ratio and origin calls (below). Its latency, CPU per request and saturation figures stay measured but unpublished, because all five timing repetitions failed the drift gate of 11 §6. Measured against the first control run of its repetition, the `caddy-nocache` control's p50 moved at most 9% (under the gate's 10%), but its p99 moved 14 to 22% in four repetitions and 62% in the other, and in two repetitions one control run's p99 was several times the others'. Nothing here is a throughput or latency claim. One result from those runs is published as a disclosure, not as a comparison (README and the compare page, since 2026-12-19, pending the owner's confirmation in the v1.3 pull request): at its top 64 KiB rate `caddy-weir` had a p99 84 times the control's and `weirproxy` 13 times, with the control serving 1 KiB bodies at a lower rate, so the ratio overstates the gap. Differential fuzzing (11 §5.6) was not run.
+- The speed and memory pillar (11 §5.5) ran, and only its counts are published: memory per object, hit ratio and origin calls (below). Its latency, CPU per request and saturation figures stay measured but unpublished, because all five timing repetitions failed the drift gate of 11 §6. Measured against the first control run of its repetition, the `caddy-nocache` control's p50 moved at most 9% (under the gate's 10%), but its p99 moved 14 to 22% in four repetitions and 62% in the other, and in two repetitions one control run's p99 was several times the others'. Nothing here is a throughput or latency claim. One result from those runs is published as a disclosure, not as a comparison (README and the compare page, since 2026-12-19, confirmed by the owner): at its top 64 KiB rate `caddy-weir` had a p99 84 times the control's and `weirproxy` 13 times. Every subject's p99 collapsed at that rate while the cache used under 1 of its 2 cores, so the tail belongs to the load step, not to Weir (benchmarks.md, "Where the 64 KiB p99 tail comes from"). Differential fuzzing (11 §5.6) was not run.
 - The hardened tiers were written after the round 1 default results, to the headers the round 1 probes use. They show that each project's documented mechanism closes those probes. They do not show that a deployment would have known which headers to list.
 
 ```sh

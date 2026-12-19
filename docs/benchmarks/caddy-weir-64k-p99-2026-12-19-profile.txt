@@ -1,0 +1,87 @@
+# Caddy v2.11.9 with weir v1.3.1 and weir/caddy v1.3.1 (xcaddy), macOS arm64, Go 1.27.5, loopback.
+# Origin: 64 KiB body, max-age=3600. Load: 32 closed-loop clients over 1000 warmed keys, 30 s; CPU profile 20 s from the admin endpoint.
+# Load result: requests=2523690 rate=84123/s p50=346µs p99=1.016167ms max=30.022791ms
+# Machine load average about 13 (not quiet): use the shares, not the absolute times.
+
+File: caddy
+Type: cpu
+Time: 2026-12-19 18:26:18 IST
+Duration: 20.12s, Total samples = 89.38s (444.33%)
+Showing nodes accounting for 84.33s, 94.35% of 89.38s total
+Dropped 314 nodes (cum <= 0.45s)
+Showing top 45 nodes out of 65
+      flat  flat%   sum%        cum   cum%
+         0     0%     0%     78.38s 87.69%  internal/poll.ignoringEINTRIO (inline)
+    78.38s 87.69% 87.69%     78.38s 87.69%  syscall.rawsyscalln
+         0     0% 87.69%     78.38s 87.69%  syscall.syscall
+         0     0% 87.69%     78.38s 87.69%  syscall.syscalln
+         0     0% 87.69%     78.05s 87.32%  net/http.(*conn).serve
+         0     0% 87.69%     61.64s 68.96%  github.com/caddyserver/caddy/v2/modules/caddyhttp.(*Server).ServeHTTP
+         0     0% 87.69%     61.64s 68.96%  net/http.serverHandler.ServeHTTP
+         0     0% 87.69%     61.47s 68.77%  github.com/caddyserver/caddy/v2/modules/caddyhttp.(*Server).serveHTTP
+     0.01s 0.011% 87.70%     61.47s 68.77%  github.com/caddyserver/caddy/v2/modules/caddyhttp.(*Server).wrapPrimaryRoute.func1
+         0     0% 87.70%     61.47s 68.77%  github.com/caddyserver/caddy/v2/modules/caddyhttp.HandlerFunc.ServeHTTP
+         0     0% 87.70%     61.46s 68.76%  github.com/caddyserver/caddy/v2/modules/caddyhttp.(*Server).enforcementHandler
+     0.01s 0.011% 87.72%     61.46s 68.76%  github.com/caddyserver/caddy/v2/modules/caddyhttp.wrapRoute.func1.1
+         0     0% 87.72%     61.44s 68.74%  github.com/AshwinSathian/weir/caddy.(*Handler).ServeHTTP
+         0     0% 87.72%     61.44s 68.74%  github.com/caddyserver/caddy/v2/modules/caddyhttp.wrapMiddleware.func1.1
+         0     0% 87.72%     61.24s 68.52%  github.com/AshwinSathian/weir/weirhttp.WriteResponse
+         0     0% 87.72%     61.15s 68.42%  bytes.(*Reader).WriteTo
+         0     0% 87.72%     61.15s 68.42%  github.com/caddyserver/caddy/v2/modules/caddyhttp.(*IdleTimeoutWriter).Write
+         0     0% 87.72%     61.15s 68.42%  io.Copy (inline)
+         0     0% 87.72%     61.15s 68.42%  io.copyBuffer
+         0     0% 87.72%     61.12s 68.38%  bufio.(*Writer).Write
+         0     0% 87.72%     61.12s 68.38%  net/http.(*chunkWriter).Write
+         0     0% 87.72%     61.12s 68.38%  net/http.(*response).Write
+         0     0% 87.72%     61.12s 68.38%  net/http.(*response).write
+     0.01s 0.011% 87.73%     60.98s 68.23%  net/http.checkConnErrorWriter.Write
+         0     0% 87.73%     60.97s 68.21%  internal/poll.(*FD).Write
+         0     0% 87.73%     60.97s 68.21%  net.(*conn).Write
+         0     0% 87.73%     60.97s 68.21%  net.(*netFD).Write
+         0     0% 87.73%     60.96s 68.20%  syscall.Write (inline)
+         0     0% 87.73%     60.96s 68.20%  syscall.write
+         0     0% 87.73%     30.72s 34.37%  bufio.(*Writer).Flush
+     0.01s 0.011% 87.74%     17.44s 19.51%  net.(*conn).Read
+         0     0% 87.74%     17.43s 19.50%  internal/poll.(*FD).Read
+         0     0% 87.74%     17.43s 19.50%  net.(*netFD).Read
+         0     0% 87.74%     17.42s 19.49%  syscall.Read (inline)
+         0     0% 87.74%     17.42s 19.49%  syscall.read
+         0     0% 87.74%     16.24s 18.17%  bufio.(*Reader).Peek
+         0     0% 87.74%     16.24s 18.17%  bufio.(*Reader).fill
+         0     0% 87.74%     16.24s 18.17%  net/http.(*connReader).Read
+         0     0% 87.74%      9.31s 10.42%  runtime.mcall
+         0     0% 87.74%      9.08s 10.16%  runtime.schedule
+     0.01s 0.011% 87.75%      8.99s 10.06%  runtime.findRunnable
+         0     0% 87.75%      8.99s 10.06%  runtime.park_m
+     3.15s  3.52% 91.27%      3.15s  3.52%  runtime.usleep
+     2.75s  3.08% 94.35%      2.75s  3.08%  runtime.kevent
+         0     0% 94.35%      2.67s  2.99%  runtime.netpoll
+
+# weir frames with no cutoff:
+         0     0% 87.72%     61.44s 68.74%  github.com/AshwinSathian/weir/caddy.(*Handler).ServeHTTP
+         0     0% 87.72%     61.24s 68.52%  github.com/AshwinSathian/weir/weirhttp.WriteResponse
+         0     0% 98.50%      0.17s  0.19%  runtime.mallocgc
+         0     0% 98.50%      0.13s  0.15%  github.com/AshwinSathian/weir.(*Engine).Serve
+         0     0% 98.50%      0.12s  0.13%  github.com/AshwinSathian/weir.(*Engine).serve
+         0     0% 98.68%      0.09s   0.1%  runtime.gcBgMarkWorker
+         0     0% 98.71%      0.06s 0.067%  github.com/AshwinSathian/weir.(*Engine).cacheable
+     0.01s 0.011% 98.72%      0.05s 0.056%  github.com/AshwinSathian/weir/internal/keys.ClassifyDeferred
+         0     0% 98.87%      0.04s 0.045%  github.com/AshwinSathian/weir/internal/keys.classify
+         0     0% 98.87%      0.04s 0.045%  github.com/AshwinSathian/weir/weirhttp.streamsToClient
+         0     0% 99.06%      0.03s 0.034%  github.com/AshwinSathian/weir.(*Engine).fromEntry
+     0.01s 0.011% 99.07%      0.03s 0.034%  github.com/AshwinSathian/weir.(*Engine).lookup
+         0     0% 99.07%      0.03s 0.034%  github.com/AshwinSathian/weir/internal/keys.Validate
+         0     0% 99.23%      0.02s 0.022%  github.com/AshwinSathian/weir/internal/keys.DropHopByHop
+         0     0% 99.23%      0.02s 0.022%  github.com/AshwinSathian/weir/internal/keys.normalizeHost
+         0     0% 99.49%      0.01s 0.011%  github.com/AshwinSathian/weir.(*storeGuard).enter
+     0.01s 0.011% 99.50%      0.01s 0.011%  github.com/AshwinSathian/weir.(*storeGuard).gate
+         0     0% 99.50%      0.01s 0.011%  github.com/AshwinSathian/weir.(*storeGuard).get
+         0     0% 99.50%      0.01s 0.011%  github.com/AshwinSathian/weir.(*storeGuard).newestEpoch
+     0.01s 0.011% 99.51%      0.01s 0.011%  github.com/AshwinSathian/weir/caddy.(*Handler).noteHost
+         0     0% 99.51%      0.01s 0.011%  github.com/AshwinSathian/weir/caddy.newNextOrigin
+         0     0% 99.51%      0.01s 0.011%  github.com/AshwinSathian/weir/caddy.requestFor
+         0     0% 99.51%      0.01s 0.011%  github.com/AshwinSathian/weir/internal/keys.PrimaryKey
+     0.01s 0.011% 99.52%      0.01s 0.011%  github.com/AshwinSathian/weir/internal/keys.checkPath
+         0     0% 99.52%      0.01s 0.011%  github.com/AshwinSathian/weir/store/memory.(*Store).Get
+         0     0% 99.52%      0.01s 0.011%  github.com/AshwinSathian/weir/store/memory.(*shard).get
+         0     0% 99.52%      0.01s 0.011%  github.com/AshwinSathian/weir/weirhttp.RequestFrom
