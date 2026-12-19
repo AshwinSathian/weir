@@ -1,7 +1,7 @@
 # Weir comparison benchmark specification
 
 Status: v0.5. Design approved by the project owner on 2026-10-13; the 160 MiB store of §5.5 on 2026-10-22. Two rounds ran on 2026-10-13 and a third, against `v1.2.0`, on 2026-10-22; the results of the third are in [benchmarks.md](benchmarks.md).
-Date: 2026-12-19 (the 64 KiB p99 disclosure explained; v0.5: round 3 and what it published; v0.4: the speed pillar's harness, CMP-06)
+Date: 2026-12-19 (Caddy 2.11.9 for every Caddy subject, which Weir v1.3 requires; the 64 KiB p99 disclosure explained; v0.5: round 3 and what it published; v0.4: the speed pillar's harness, CMP-06)
 Depends on: [07-testing-strategy.md §9](07-testing-strategy.md) (the in-process load scenarios this mirrors over HTTP), [06-threat-model.md](06-threat-model.md) (the threats the security probes exercise)
 
 ## 1. What this is for
@@ -16,13 +16,13 @@ This document does not change Weir's behavior. It is normative only for the harn
 
 | Subject | What it is | Version | Role |
 |---|---|---|---|
-| `caddy-weir` | Caddy with the Weir handler, memory store | Caddy 2.11.7, Weir v1.1.0 | under test |
-| `weirproxy` | `examples/weirproxy` on `net/http` | Weir v1.1.0 | under test; shows what Caddy adds |
+| `caddy-weir` | Caddy with the Weir handler, memory store | Caddy 2.11.9, Weir `$WEIR_VERSION` (default v1.2.0) | under test |
+| `weirproxy` | `examples/weirproxy` on `net/http` | Weir `$WEIR_VERSION` (default v1.2.0) | under test; shows what Caddy adds |
 | `caddy-weir-next`, `weirproxy-next` | the same two, built from the working tree | the commit in the run's `.next.txt` | under test, unreleased; not run in round 2 |
 | `varnish` | Varnish Cache, official image | 9.1.0 | incumbent |
 | `nginx` | nginx `proxy_cache`, official image | 1.30.5 (stable) | incumbent |
-| `caddy-souin` | Caddy with cache-handler (Souin) | Caddy 2.11.7, cache-handler v0.17.0, Otter storage v0.0.20 (tuned tier) | the same host as Weir |
-| `caddy-nocache` | Caddy `reverse_proxy` only | 2.11.7 | control |
+| `caddy-souin` | Caddy with cache-handler (Souin) | Caddy 2.11.9, cache-handler v0.17.0, Otter storage v0.0.20 (tuned tier) | the same host as Weir |
+| `caddy-nocache` | Caddy `reverse_proxy` only | 2.11.9 | control |
 | `origin` | the harness origin, direct | | control |
 
 `caddy-weir` and `weirproxy` are built from Weir's published modules, the way a user gets them. A fix that is not released yet is measured by the labeled subjects `caddy-weir-next` and `weirproxy-next`: `run.sh` builds them from the working tree, records the commit beside the results, and they run the same configuration files as the published subjects. A result from a `-next` subject is always reported with its commit and never called a release. All three drivers build them through `lib.sh`, so no driver can use a binary another run left behind.

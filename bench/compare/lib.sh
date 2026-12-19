@@ -11,7 +11,7 @@ build_next() {
   root="$(cd ../.. && pwd)"
   mkdir -p results/bin
   (cd "$root" && GOOS=linux CGO_ENABLED=0 go build -o bench/compare/results/bin/weirproxy ./examples/weirproxy)
-  (cd "${TMPDIR:-/tmp}" && GOWORK=off GOOS=linux CGO_ENABLED=0 PATH="$PATH:$HOME/go/bin" xcaddy build v2.11.7 \
+  (cd "${TMPDIR:-/tmp}" && GOWORK=off GOOS=linux CGO_ENABLED=0 PATH="$PATH:$HOME/go/bin" xcaddy build v2.11.9 \
     --with "github.com/AshwinSathian/weir=$root" --with "github.com/AshwinSathian/weir/caddy=$root/caddy" \
     --with "github.com/AshwinSathian/weir/observe/prom=$root/observe/prom" \
     --with "github.com/AshwinSathian/weir/store/valkey=$root/store/valkey" \
