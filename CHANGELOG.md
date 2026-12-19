@@ -4,7 +4,9 @@ Format: one section per release, newest first. Changes land under "Unreleased" i
 
 ## Unreleased
 
-- Every module retracts its release candidates (`-rc.N`). The retraction takes effect with the next release of each module; `go get` then warns anyone still on a candidate.
+## v1.3.1 (2026-12-19)
+
+No code changes from v1.3.0. Every module now retracts its release candidates (`-rc.N`), including `v1.3.1-rc.1`, the rehearsal for this release. `go get` of a candidate warns that it is retracted and gives the reason.
 
 ## v1.3.0 (2026-12-19)
 
