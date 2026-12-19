@@ -713,3 +713,41 @@ func TestTruncatedStreamAborts(t *testing.T) {
 		t.Fatalf("recovered %v after %d bytes with status %d, want http.ErrAbortHandler", got, w.Body.Len(), w.Code)
 	}
 }
+
+// ADP-1 of the v1.2.0 review: every fetch gets its own copy of Caddy's
+// route-group table. Shared, the first fetch of a request (the pass-through
+// half of a Range miss) claims a handle block's group, and the background
+// fill that follows skips that block and falls through to another handler,
+// whose answer would be stored under the URL.
+func TestNextOriginCopiesRouteGroups(t *testing.T) {
+	raw := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "http://example.com/assets/big", nil)
+	base := caddyhttp.PrepareRequest(raw, caddy.NewReplacer(), httptest.NewRecorder(), &caddyhttp.Server{})
+	if _, ok := base.Context().Value(routeGroupCtxKey).(map[string]struct{}); !ok {
+		t.Fatal("PrepareRequest set no table under routeGroupCtxKey; Caddy renamed the key")
+	}
+	// next behaves like Caddy's wrapRoute for one grouped handle block
+	// followed by a fallback handler.
+	next := caddyhttp.HandlerFunc(func(w http.ResponseWriter, r *http.Request) error {
+		groups := r.Context().Value(routeGroupCtxKey).(map[string]struct{})
+		if _, claimed := groups["handle"]; claimed {
+			_, err := io.WriteString(w, "fallback")
+			return err
+		}
+		groups["handle"] = struct{}{}
+		_, err := io.WriteString(w, "assets")
+		return err
+	})
+	o := newNextOrigin(next, base, nil, false)
+	for i := range 2 {
+		fwd := &weir.Request{Method: http.MethodGet, Scheme: "http", Host: "example.com", Path: "/assets/big", Header: http.Header{}}
+		resp, err := o.Fetch(context.Background(), fwd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if string(b) != "assets" {
+			t.Fatalf("fetch %d reached %q, want the handle block", i, b)
+		}
+	}
+}
