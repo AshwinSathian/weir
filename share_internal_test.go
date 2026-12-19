@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"sync"
@@ -327,5 +328,91 @@ func TestSharedStreamFailedResumeIsNotRetried(t *testing.T) {
 		}
 		fast.Close()
 		slow.Close()
+	})
+}
+
+// BenchmarkSharedStreamReaders reads one 4 MiB body through a shared stream
+// with many readers, each taking 4 KiB per Read (PERF-3).
+func BenchmarkSharedStreamReaders(b *testing.B) {
+	body := bytes.Repeat([]byte("s"), 4<<20)
+	for _, n := range []int{1, 64, 512} {
+		b.Run(fmt.Sprintf("readers=%d", n), func(b *testing.B) {
+			b.SetBytes(int64(len(body)) * int64(n))
+			for b.Loop() {
+				s, _ := newTestShare(body, 1<<20, n)
+				var wg sync.WaitGroup
+				for range n {
+					r := s.attach(context.Background(), nil)
+					wg.Go(func() {
+						defer r.Close()
+						p := make([]byte, 4<<10)
+						for {
+							if _, err := r.Read(p); err != nil {
+								return
+							}
+						}
+					})
+				}
+				wg.Wait()
+			}
+		})
+	}
+}
+
+// FR-COA-10, P5: a lone reader of an over-size body holds a small ring, not
+// a window of MaxObjectBytes (CON-2: eight lone readers of 16 MiB objects
+// grew the heap by 136 MiB).
+func TestSharedStreamLoneReaderRingStaysSmall(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		body := bytes.Repeat([]byte("l"), 16<<20)
+		s, _ := newTestShare(body, 16<<20, 1)
+		r := s.attach(context.Background(), nil)
+		p := make([]byte, 32<<10)
+		var got, maxRing int
+		for {
+			n, err := r.Read(p)
+			got += n
+			s.mu.Lock()
+			maxRing = max(maxRing, cap(s.ring))
+			s.mu.Unlock()
+			if err != nil {
+				break
+			}
+		}
+		r.Close()
+		if got != len(body) || maxRing > shareRingMin {
+			t.Fatalf("read %d bytes with a ring of up to %d; want %d with at most %d", got, maxRing, len(body), shareRingMin)
+		}
+	})
+}
+
+// FR-COA-10, T-18: readers stalled at many distinct offsets cost the fast
+// reader one lag grace in all, not one per offset (CON-8: 30 stalled readers
+// at offsets 1 to 30 held it 30 s).
+func TestSharedStreamStaggeredStallsCostOneGrace(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const k = 30
+		body := bytes.Repeat([]byte("x"), 1<<20)
+		s, _ := newTestShare(body, 64<<10, k+1)
+		fast := s.attach(context.Background(), nil)
+		var slow []*sharedReader
+		for i := 1; i <= k; i++ {
+			r := s.attach(context.Background(), nil)
+			if _, err := io.ReadFull(r, make([]byte, i)); err != nil {
+				t.Fatal(err)
+			}
+			slow = append(slow, r)
+		}
+		start := time.Now()
+		if n, err := io.Copy(io.Discard, fast); err != nil || n != int64(len(body)) {
+			t.Fatalf("fast reader: %d bytes, %v", n, err)
+		}
+		if d := time.Since(start); d > shareLagGrace {
+			t.Fatalf("fast reader took %v behind %d stalled readers, want at most one grace (%v)", d, k, shareLagGrace)
+		}
+		fast.Close()
+		for _, r := range slow {
+			r.Close()
+		}
 	})
 }

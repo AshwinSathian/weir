@@ -13,6 +13,7 @@ Format: one section per release, newest first. Changes land under "Unreleased" i
 - Stale-while-revalidate: while the breaker is open for the entry's path, a stale hit starts no background refresh (dropped as `circuit-open`). Before, each stale hit started a goroutine and a limiter wait only for the breaker to refuse it.
 - Coalescing: a follower of a background refresh waits for that refresh's own bound (`Timeouts.Background`), not `Timeouts.Origin`, before fetching for itself.
 - Shared streams: a reader moved off a shared stream resumes under its own request's context (values, and cancellation when its client leaves), never after `Close`, and only once.
+- Shared streams: the buffer grows with the distance between the readers instead of taking `Storable.MaxObjectBytes` on the first read, so a lone reader of an over-size object holds 64 KiB. Readers stalled at many offsets are moved off together after one second, not one second per offset. A read no longer scans and wakes every other reader: in the benchmark, 512 readers of one 4 MiB body finished in 0.14 s, down from 1.35 s.
 - A panic in background work (an owed refresh, a warm worker) is recovered and logged, and its limiter slot is released. Before, a panicking `Observer` in that work crashed the process.
 
 ## v1.2.0 (2026-10-22)
