@@ -235,3 +235,37 @@ func (s *recordEpochs) SetEpoch(_ context.Context, t store.Tag, _ store.Epoch) e
 	}
 	return nil
 }
+
+// scrubStore records the deadline its Scrub was called with.
+type scrubStore struct {
+	store.Store
+	left time.Duration
+}
+
+func (*scrubStore) Info() store.Info { return store.Info{Remote: true} }
+func (s *scrubStore) Scrub(ctx context.Context, _ []store.Tag) (int, error) {
+	if d, ok := ctx.Deadline(); ok {
+		s.left = time.Until(d)
+	} else {
+		s.left = -1
+	}
+	return 0, nil
+}
+
+// FR-PRG-8, D-R4: an eager scrub runs under the operator's deadline. The
+// 50 ms Timeouts.Store of single-key calls cannot scan a remote keyspace,
+// and every Purge{Eager} against a large Valkey failed with a partial count.
+func TestScrubUsesCallerDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &scrubStore{}
+		g := newStoreGuard(s, 50*time.Millisecond, nil)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		defer cancel()
+		if _, err := g.scrub(ctx, s, nil); err != nil {
+			t.Fatal(err)
+		}
+		if s.left != 10*time.Minute {
+			t.Fatalf("scrub deadline = %v from now, want the caller's 10m", s.left)
+		}
+	})
+}

@@ -309,18 +309,18 @@ func (g *storeGuard) purgeEpoch(ctx context.Context, t store.Tag, ep store.Epoch
 	return g.exit(ctx, "set-epoch", nil)
 }
 
-// scrub runs the store's Scrubber under the same breaker gate and deadline
-// as every other store call. Like purgeEpoch, a failure is reported and
-// counted by nothing: a keyspace-wide scan is the call most likely to time
-// out on a remote store, and an operator retrying eager purges must not turn
-// every lookup into a miss. The epochs are already written, so a failed scrub
-// costs memory, not correctness. The caller has checked that s implements it.
+// scrub runs the store's Scrubber under the same breaker gate as every other
+// store call, but under the caller's deadline, not Timeouts.Store (D-R4): a
+// keyspace-wide scan of a remote store takes far longer than one key, and
+// the operator who asked for it chose how long to wait. Like purgeEpoch, a
+// failure is reported and counted by nothing, so an operator retrying eager
+// purges cannot turn every lookup into a miss. The epochs are already
+// written, so a failed scrub costs memory, not correctness. The caller has
+// checked that s implements it.
 func (g *storeGuard) scrub(ctx context.Context, sc store.Scrubber, tags []store.Tag) (int, error) {
-	ctx, cancel, err := g.enter(ctx)
-	if err != nil {
-		return 0, err
+	if g.isOpen() {
+		return 0, store.ErrUnavailable
 	}
-	defer cancel()
 	n, err := sc.Scrub(ctx, tags)
 	if err != nil {
 		emit(g.obs, Event{Kind: EvStoreError, Time: time.Now(), Reason: "scrub"})
@@ -335,19 +335,24 @@ func noCancel() {}
 // deadline. In-process stores get ctx as is, so the hit path allocates no
 // timer (FR-STF-1).
 func (g *storeGuard) enter(ctx context.Context) (context.Context, context.CancelFunc, error) {
-	if g.fails.Load() >= storeBreakerFails {
-		g.mu.Lock()
-		open := time.Now().Before(g.openTil)
-		g.mu.Unlock()
-		if open {
-			return nil, nil, store.ErrUnavailable
-		}
+	if g.isOpen() {
+		return nil, nil, store.ErrUnavailable
 	}
 	if !g.remote {
 		return ctx, noCancel, nil
 	}
 	ctx, cancel := context.WithTimeoutCause(ctx, g.timeout, errStoreTimeout)
 	return ctx, cancel, nil
+}
+
+// isOpen reports whether the breaker refuses calls now.
+func (g *storeGuard) isOpen() bool {
+	if g.fails.Load() < storeBreakerFails {
+		return false
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return time.Now().Before(g.openTil)
 }
 
 // exit counts err toward the breaker. ErrNotFound is a success (FR-STF-4).
