@@ -202,7 +202,7 @@ type snapWriter struct {
 
 func (w *snapWriter) header(base time.Time) {
 	b := append([]byte(snapMagic), snapVersion)
-	b = binary.BigEndian.AppendUint64(b, uint64(base.UnixNano())) //nolint:gosec // two's-complement bits
+	b = binary.BigEndian.AppendUint64(b, uint64(base.UnixNano()))
 	w.write(b)
 }
 
@@ -224,7 +224,7 @@ func (w *snapWriter) epoch(t store.Tag, at time.Time) {
 	if w.live() != nil {
 		return
 	}
-	p := binary.BigEndian.AppendUint64(t[:], uint64(at.UnixNano())) //nolint:gosec // two's-complement bits
+	p := binary.BigEndian.AppendUint64(t[:], uint64(at.UnixNano()))
 	w.record(snapKindEpoch, p)
 	w.count++
 }

@@ -106,7 +106,7 @@ vuln:
 
 ## card ID=P0-02: print one task card; next: print the next open card
 card:
-	@scripts/card.sh $(ID)
+	@scripts/card.sh "$$ID" # read from the environment, never re-parsed as shell (make exports command-line variables)
 
 next:
 	@scripts/card.sh next

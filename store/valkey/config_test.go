@@ -197,7 +197,7 @@ func TestStoreRedacts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close() //nolint:errcheck // never connected
+	defer s.Close()
 	var buf bytes.Buffer
 	slog.New(slog.NewTextHandler(&buf, nil)).Info("store", "store", s)
 	for name, out := range map[string]string{

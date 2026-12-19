@@ -2,19 +2,23 @@
 # Run http-tests/cache-tests against examples/weirproxy and compare with
 # testdata/cache-tests-baseline.json (docs/07 §8).
 #
-#   scripts/cache-tests.sh            fail when a test that passed in the baseline fails now
+#   scripts/cache-tests.sh            fail when the results differ from the baseline either way
 #   UPDATE=1 scripts/cache-tests.sh   rewrite the baseline from this run
 #
-# CACHE_TESTS_REF pins the suite; bump it on purpose and update the baseline in
-# the same change, so an upstream test edit never shows up as a Weir regression.
+# CACHE_TESTS_REF pins the suite and testdata/cache-tests-package-lock.json pins
+# its npm dependencies (upstream has no lockfile). Bump the ref on purpose and
+# regenerate both files in the same change (npm install --package-lock-only in
+# the suite), so an upstream edit never shows up as a Weir regression.
 set -euo pipefail
 
 CACHE_TESTS_REF="${CACHE_TESTS_REF:-d644cf4bf487763646aac19d2c8b846daa0f604d}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BASELINE="$ROOT/testdata/cache-tests-baseline.json"
 WORK="$(mktemp -d)"
-ORIGIN_PORT=8000
-PROXY_PORT=8001
+# Ports the kernel hands out, so two runs on one machine do not collide.
+free_port() { python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
+ORIGIN_PORT="${ORIGIN_PORT:-$(free_port)}"
+PROXY_PORT="${PROXY_PORT:-$(free_port)}"
 pids=()
 # Each service runs in its own process group (job control, set -m: macOS has
 # no setsid) so the node child of
@@ -35,7 +39,8 @@ done
 
 git clone --quiet https://github.com/http-tests/cache-tests "$WORK/suite"
 git -C "$WORK/suite" checkout --quiet "$CACHE_TESTS_REF"
-(cd "$WORK/suite" && npm ci --no-audit --no-fund --silent 2>/dev/null || npm install --no-audit --no-fund --silent)
+cp "$ROOT/testdata/cache-tests-package-lock.json" "$WORK/suite/package-lock.json"
+(cd "$WORK/suite" && npm ci --no-audit --no-fund --silent)
 (cd "$ROOT" && go build -o "$WORK/weirproxy" ./examples/weirproxy)
 
 set -m # a background job gets its own process group; $! is its group id
@@ -75,14 +80,17 @@ summarize() {
 }
 
 if [ "$CACHE_TESTS_REF" != "$(node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1])).ref)' "$BASELINE" 2>/dev/null || true)" ] && [ "${UPDATE:-}" != 1 ]; then
-  echo "warning: CACHE_TESTS_REF differs from the baseline's ref; results may not be comparable" >&2
+  echo "CACHE_TESTS_REF differs from the baseline's ref; rerun with UPDATE=1 to rewrite the baseline" >&2
+  exit 1
 fi
 
 regressions() {
   node -e '
     const base = JSON.parse(require("fs").readFileSync(process.argv[1])).results
     const now = JSON.parse(require("fs").readFileSync(process.argv[2])).results
-    const bad = Object.keys(base).filter(id => base[id] === "pass" && now[id] !== "pass")
+    // Both directions: a test that passes now and failed in the baseline is
+    // reported too, so a fix is recorded and can never regress unseen.
+    const bad = Object.keys(base).filter(id => (base[id] === "pass") !== (now[id] === "pass"))
     const fresh = Object.keys(now).filter(id => !(id in base))
     if (fresh.length) console.error("not in baseline (new upstream tests): " + fresh.join(" "))
     for (const id of bad) console.log(id)
@@ -101,15 +109,25 @@ fi
 bad="$(regressions "$WORK/now.json")"
 if [ -n "$bad" ]; then
   # Some tests depend on short real-time waits; confirm once before failing.
-  echo "possible regressions, rerunning once: $(echo $bad)"
+  echo "results differ from the baseline, rerunning once: $(echo "$bad" | tr "\n" " ")"
   run "$WORK/raw2.json"
   summarize "$WORK/raw2.json" >"$WORK/now2.json"
-  # Only a test that failed both times is a regression.
-  bad="$(comm -12 <(echo "$bad" | sort) <(regressions "$WORK/now2.json" | sort))"
+  again="$(regressions "$WORK/now2.json")"
+  flaky="$(comm -23 <(echo "$bad" | sort) <(echo "$again" | sort))"
+  # A test that changed only once is flaky: reported, never dropped quietly.
+  for id in $flaky; do
+    echo "::warning::cache-tests $id differed from the baseline once and matched it on the rerun (flaky)"
+  done
+  bad="$(comm -12 <(echo "$bad" | sort) <(echo "$again" | sort))"
 fi
 if [ -n "$bad" ]; then
-  echo "cache-tests regressions (passed in the baseline, fail now):"
-  echo "$bad" | sed 's/^/  /'
+  echo "cache-tests results that differ from the baseline twice:"
+  # shellcheck disable=SC2086 # one test id per word, none has a space
+  node -e '
+    const base = JSON.parse(require("fs").readFileSync(process.argv[1])).results
+    for (const id of process.argv.slice(2)) console.log("  " + id + ": baseline " + (base[id] || "absent") + ", now " + (base[id] === "pass" ? "fail" : "pass"))
+  ' "$BASELINE" $bad
+  echo "a regression needs a fix; a test that now passes needs UPDATE=1 to record it"
   echo "run one with: npm run cli --base=http://127.0.0.1:$PROXY_PORT --id=<id>"
   exit 1
 fi

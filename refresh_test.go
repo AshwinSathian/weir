@@ -414,7 +414,7 @@ func TestSWRRefreshDroppedOnClose(t *testing.T) {
 	})
 }
 
-// FR-STL-1, FR-LIM-4, CMP-F6: every stale entry served under
+// FR-STL-1, FR-LIM-4, CMP-F6, T-20: every stale entry served under
 // stale-while-revalidate is refreshed, however many go stale at once. The
 // refreshes wait for slots outside the foreground reserve; none is dropped
 // for arriving in a burst, and a second request is not needed to start one.
@@ -474,7 +474,7 @@ func TestOwedRefreshesAllRun(t *testing.T) {
 	})
 }
 
-// FR-LIM-4, FR-WRM-1: a refresh waiting for a slot holds no flight. A
+// FR-LIM-4, FR-WRM-1, T-20: a refresh waiting for a slot holds no flight. A
 // request that needs the origin for the same key takes a reserved slot and
 // is answered while the refresh still waits, and the refresh, granted later,
 // finds the entry fresh and sends nothing. Repeated stale hits queue one

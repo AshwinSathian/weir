@@ -1,0 +1,12 @@
+# The files that gate every change are reviewed by the owner, so a pull
+# request cannot loosen its own checks unseen (CI workflows, agent
+# permissions and hooks, the trace and cache-tests scripts and their
+# baselines, the key boundary and the store codec).
+/.github/                              @AshwinSathian
+/.claude/                              @AshwinSathian
+/scripts/                              @AshwinSathian
+/internal/keys/                        @AshwinSathian
+/store/codec.go                        @AshwinSathian
+/testdata/cache-tests-baseline.json    @AshwinSathian
+/testdata/cache-tests-package-lock.json @AshwinSathian
+/.golangci.yml                         @AshwinSathian

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
@@ -355,7 +356,7 @@ func TestEvictionStormEngineStaysCorrect(t *testing.T) {
 			default:
 			}
 			resp, b, err := engineServeErr(t, e, hotPaths[i%hot], o)
-			if err != nil || resp.StatusCode != 200 {
+			if err != nil || resp.StatusCode != http.StatusOK {
 				serveErrs.Add(1)
 			}
 			_ = b

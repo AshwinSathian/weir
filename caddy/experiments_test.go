@@ -238,7 +238,7 @@ func TestExperimentsSigningKeyPlaceholders(t *testing.T) {
 	})
 	t.Run("only a whole env placeholder is expanded", func(t *testing.T) {
 		t.Setenv("WEIR_EXP_KEY_SET", expKeyA)
-		os.Unsetenv("WEIR_EXP_KEY_UNSET") //nolint:errcheck // absent is the point
+		os.Unsetenv("WEIR_EXP_KEY_UNSET")
 		for name, k := range map[string]string{
 			"clock":            "{time.now.unix}" + expKeyA,
 			"file":             "{file./etc/hostname}",

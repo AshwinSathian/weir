@@ -52,7 +52,7 @@ func TestStaleSnapshotTempFilesRemoved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close() //nolint:errcheck // nothing to write
+	defer s.Close()
 	if _, err := os.Stat(old); !os.IsNotExist(err) {
 		t.Errorf("stale temp file survived: %v", err)
 	}

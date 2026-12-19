@@ -26,7 +26,17 @@
   },
   "permissions": {
     "allow": [
-      "Bash(make *)",
+      "Bash(make check)",
+      "Bash(make test-short)",
+      "Bash(make fuzz-short)",
+      "Bash(make bench)",
+      "Bash(make vuln)",
+      "Bash(make trace)",
+      "Bash(make next)",
+      "Bash(make test-valkey)",
+      "Bash(make cache-tests)",
+      "Bash(make load)",
+      "Bash(make card ID=*)",
       "Bash(scripts/card.sh *)",
       "Bash(scripts/section.sh *)",
       "Bash(scripts/trace.sh *)",
@@ -60,10 +70,18 @@
       "Bash(git push --force-with-lease *)",
       "Bash(git reset --hard *)",
       "Bash(git branch -D *)",
-      "Bash(gh pr merge *)",
       "Bash(gh repo delete *)",
       "Bash(git switch --discard-changes *)",
-      "Bash(git clean *)"
+      "Bash(git clean *)",
+      "Bash(go *-exec*)",
+      "Bash(go *-toolexec*)",
+      "Bash(go *-vettool*)",
+      "Bash(git push *:*)",
+      "Bash(git push *+*)",
+      "Bash(git push * --force*)",
+      "Bash(git push * -f*)",
+      "Bash(git restore *)",
+      "Bash(git checkout -- *)"
     ]
   }
 }

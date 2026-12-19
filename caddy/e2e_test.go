@@ -3,6 +3,7 @@ package weircaddy
 import (
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -81,23 +82,47 @@ func cacheableBody(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.WriteString(w, "body "+r.URL.Path)
 }
 
+// e2ePorts are the admin, HTTP and HTTPS ports of the in-process Caddy, free
+// ports picked once per test binary: Caddy runs once per process, and fixed
+// ports made two test runs on one machine (two worktrees) fail each other.
+var e2ePorts = sync.OnceValue(func() (p struct{ admin, http, https int }) {
+	var ls []net.Listener
+	for range 3 {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			panic(err)
+		}
+		ls = append(ls, l)
+	}
+	p.admin, p.http, p.https = ls[0].Addr().(*net.TCPAddr).Port, ls[1].Addr().(*net.TCPAddr).Port, ls[2].Addr().(*net.TCPAddr).Port
+	for _, l := range ls {
+		_ = l.Close()
+	}
+	return p
+})
+
+// siteURL is the base URL of the test site, adminURL that of the admin API.
+func siteURL() string  { return "http://localhost:" + strconv.Itoa(e2ePorts().http) }
+func adminURL() string { return "http://localhost:" + strconv.Itoa(e2ePorts().admin) }
+
 // e2eCaddyfile wraps a site body in the global options caddytest needs: the
-// test admin port, plain HTTP on 9080 and no trust-store changes.
+// test admin port, plain HTTP on a free port and no trust-store changes.
 func e2eCaddyfile(upstream, site string) string {
+	p := e2ePorts()
 	return fmt.Sprintf(`{
-	admin localhost:2999
-	http_port 9080
-	https_port 9443
+	admin localhost:%d
+	http_port %d
+	https_port %d
 	grace_period 1ns
 	auto_https off
 	skip_install_trust
 }
-http://localhost:9080 {
+%s {
 	bind 127.0.0.1
 %s
 	reverse_proxy %s
 }
-`, site, strings.TrimPrefix(upstream, "http://"))
+`, p.admin, p.http, p.https, siteURL(), site, strings.TrimPrefix(upstream, "http://"))
 }
 
 // newTester wraps caddytest.NewTester. caddytest skips a test when its admin
@@ -107,10 +132,10 @@ func newTester(t *testing.T) *caddytest.Tester {
 	t.Helper()
 	t.Cleanup(func() {
 		if t.Skipped() && !testing.Short() {
-			t.Error("caddytest skipped the test: admin port 2999 did not come up")
+			t.Errorf("caddytest skipped the test: admin port %d did not come up", e2ePorts().admin)
 		}
 	})
-	return caddytest.NewTester(t)
+	return caddytest.NewTester(t).WithDefaultOverrides(caddytest.Config{AdminPort: e2ePorts().admin})
 }
 
 func (o *e2eOrigin) caddyfile(site string) string { return e2eCaddyfile(o.URL, site) }
@@ -125,7 +150,7 @@ type reply struct {
 // getErr is get without the test failure, safe to call from other goroutines
 // (t.Fatal there would only end that goroutine).
 func getErr(t *testing.T, c *http.Client, path string, hdr ...string) (reply, error) {
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://localhost:9080"+path, nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, siteURL()+path, nil)
 	if err != nil {
 		return reply{}, err
 	}
@@ -201,7 +226,7 @@ func TestReloadKeepsWarmKeys(t *testing.T) {
 	})
 	t.Run("another host on a multi_host site changes nothing", func(t *testing.T) {
 		cf := strings.Replace(o.caddyfile(site("\t\tlimiter {\n\t\t\tmax_concurrent 64\n\t\t}\n")),
-			"http://localhost:9080 {", "http://localhost:9080, http://127.0.0.1:9080 {", 1)
+			siteURL()+" {", siteURL()+", http://127.0.0.1:"+strconv.Itoa(e2ePorts().http)+" {", 1)
 		tester.InitServer(cf, "caddyfile")
 		if n := requests(); n != 0 {
 			t.Fatalf("%d of %d keys missed after adding a host", n, keys)
@@ -403,7 +428,7 @@ func TestE2EPurgeHerd(t *testing.T) {
 	// Epochs have a one-second grain (05 E-7, rounded up): an entry stored in the same second as
 	// the invalidation is not older than it.
 	time.Sleep(1100 * time.Millisecond)
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, "http://localhost:9080/post", strings.NewReader("x"))
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, siteURL()+"/post", strings.NewReader("x"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -489,7 +514,7 @@ func TestE2EAdminPurge(t *testing.T) {
 		_ = resp.Body.Close()
 		return resp.StatusCode
 	}
-	if code := post("http://localhost:2999/weir/e2e-admin/purge", `{"all":true}`); code != http.StatusAccepted {
+	if code := post(adminURL()+"/weir/e2e-admin/purge", `{"all":true}`); code != http.StatusAccepted {
 		t.Fatalf("admin purge: %d", code)
 	}
 	if cs := get(t, c, "/p").header.Get("Cache-Status"); !strings.Contains(cs, "fwd=stale") {
@@ -498,7 +523,7 @@ func TestE2EAdminPurge(t *testing.T) {
 	// A purge route on the site listener would be reachable by clients (T-26):
 	// the request goes to the origin like any POST, and the cached entry stays.
 	get(t, c, "/p") // refill after the purge
-	if code := post("http://localhost:9080/weir/e2e-admin/purge", `{"all":true}`); code == http.StatusAccepted {
+	if code := post(siteURL()+"/weir/e2e-admin/purge", `{"all":true}`); code == http.StatusAccepted {
 		t.Fatal("the site listener accepted a purge")
 	}
 	if cs := get(t, c, "/p").header.Get("Cache-Status"); !strings.Contains(cs, "hit") {

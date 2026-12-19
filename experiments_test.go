@@ -117,7 +117,7 @@ func TestForwardedEqualsKeyed(t *testing.T) {
 	}
 }
 
-// T-35, INV-1: the experiment cookie is removed in every forwarding mode;
+// T-35, T-49, INV-1: the experiment cookie is removed in every forwarding mode;
 // other cookies are kept where the mode forwards them.
 func TestExperimentCookieNeverForwarded(t *testing.T) {
 	tests := []struct {
