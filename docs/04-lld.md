@@ -809,6 +809,8 @@ func (e *Engine) onFetchError(c, lk, res):
     return nil, res.err                                 // ErrOrigin, ErrOriginTimeout, ErrShed, ErrCircuitOpen
 ```
 
+The epoch is read again before `Evaluate` (`staleNow`, v1.3, D-R5; a read error keeps the lookup's): a request's fetch can run a whole origin timeout after its lookup, and a hard purge in between must not be undone by its fallback (FR-PRG-7). `staleOnTimeout` does the same.
+
 `res.staleReason()` maps: shed to `StaleShed`, breaker open to `StaleCircuitOpen`, everything else to `StaleIfError`.
 
 A 500 response goes through the same function: it is an error condition for stale serving (RFC 5861) but not an origin-health failure, so it never writes a negative entry.

@@ -355,7 +355,7 @@ A response is stored only if all of the following hold. Each failed check increm
 - FR-PRG-4. Purge cost is O(number of tags given), independent of how many entries match. Entries are evaluated lazily at lookup (epoch model, [05-storage-interface-spec.md §4](05-storage-interface-spec.md)).
 - FR-PRG-5. `All` purges by bumping the global epoch. This is the generation mechanism for T6.13.
 - FR-PRG-6. Group names are opaque strings compared byte-for-byte, scoped to origin (scheme, host, port) per RFC 9875.
-- FR-PRG-7. An epoch applies to an entry when the entry's request time (the moment the request that produced it was sent) is not after the epoch. A fetch that started before a purge and finished after it therefore does not survive the purge.
+- FR-PRG-7. An epoch applies to an entry when the entry's request time (the moment the request that produced it was sent) is not after the epoch. A fetch that started before a purge and finished after it therefore does not survive the purge. A stale fallback (stale-if-error, coalescing timeout, shed or open breaker) reads the entry's epoch again before serving it, so a purge that lands while the request's fetch is in flight reaches that request too (v1.3, D-R5).
 
 ### 5.14 Negative caching (T6.10)
 

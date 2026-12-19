@@ -148,7 +148,7 @@ func (e *Engine) fetchCoalesced(ctx context.Context, sp *fetchSpec, origin Origi
 				return e.fetchDirect(ctx, sp, origin)
 			}
 			waited = true
-			if r := e.staleOnTimeout(sp); r != nil {
+			if r := e.staleOnTimeout(ctx, sp); r != nil {
 				emit(e.cfg.Observer, Event{Kind: EvCoalesceTimeout, Time: time.Now(), Partition: c.Partition, Reason: "stale"})
 				if created {
 					e.leaveFlight(f)
@@ -201,7 +201,7 @@ func (e *Engine) fetchCoalesced(ctx context.Context, sp *fetchSpec, origin Origi
 	// through its own lookup's stale entry (01 §7.2). Followers of an
 	// over-size 5xx stream re-enter below and fetch once more.
 	if (owner || !fr.live()) && failed(ctx, fr) {
-		resp, err := e.onFetchError(sp, fr, owner)
+		resp, err := e.onFetchError(ctx, sp, fr, owner)
 		return resp, shared(err)
 	}
 	if fr.err != nil {
@@ -548,17 +548,31 @@ func (e *Engine) serveShared(ctx context.Context, sp *fetchSpec, origin Origin, 
 
 // staleOnTimeout serves the stale entry when stale-if-error permits it at
 // the current time (FR-COA-4), else returns nil.
-func (e *Engine) staleOnTimeout(sp *fetchSpec) *Response {
+func (e *Engine) staleOnTimeout(ctx context.Context, sp *fetchSpec) *Response {
 	ent := sp.lk.entry
 	if ent == nil {
 		return nil
 	}
 	now := time.Now()
-	if staleness, ok := e.staleOK(sp, now); ok {
+	if staleness, ok := e.staleNow(ctx, sp, now); ok {
 		emit(e.cfg.Observer, Event{Kind: EvStaleServed, Time: now, Partition: sp.c.Partition, Reason: "coalesce-timeout"})
 		return e.fromEntry(sp.c, ent, now, CacheInfo{Hit: true, Stale: StaleCoalesceTimeout, TTL: -staleness})
 	}
 	return nil
+}
+
+// staleNow is staleOK with the purge epoch read again (FR-PRG-3, FR-PRG-7,
+// D-R5). The lookup's epoch can be a whole origin timeout old by the time a
+// fetch fails, and a hard purge in between must reach the fallback. A read
+// error keeps the lookup's epoch (T-9).
+func (e *Engine) staleNow(ctx context.Context, sp *fetchSpec, now time.Time) (time.Duration, bool) {
+	ent := sp.lk.entry
+	if ep, ok, err := e.sg.newestEpoch(ctx, ent.Tags, ent.RequestTime); err == nil {
+		cur := *sp
+		cur.lk.epoch, cur.lk.epochOK = ep, ok
+		sp = &cur
+	}
+	return e.staleOK(sp, now)
 }
 
 // failed reports whether fr is an error condition for stale serving (01
@@ -573,10 +587,10 @@ func failed(ctx context.Context, fr *flightResult) bool {
 // forbids serving it and the origin gave no response (FR-STL-4), else the
 // error or the 5xx. own is true when the request owns fr.resp. The flight
 // already wrote any negative entry (fetchStored), once for all waiters.
-func (e *Engine) onFetchError(sp *fetchSpec, fr *flightResult, own bool) (*Response, error) {
+func (e *Engine) onFetchError(ctx context.Context, sp *fetchSpec, fr *flightResult, own bool) (*Response, error) {
 	if ent := sp.lk.entry; ent != nil {
 		now := time.Now()
-		if staleness, ok := e.staleOK(sp, now); ok {
+		if staleness, ok := e.staleNow(ctx, sp, now); ok {
 			if own {
 				closeBody(fr.resp)
 			}
@@ -618,7 +632,7 @@ func staleReason(err error) (StaleReason, string) {
 func (e *Engine) fetchDirect(ctx context.Context, sp *fetchSpec, origin Origin) (*Response, error) {
 	fr := e.fetchStored(ctx, sp, origin)
 	if failed(ctx, fr) {
-		return e.onFetchError(sp, fr, true)
+		return e.onFetchError(ctx, sp, fr, true)
 	}
 	if fr.err != nil {
 		return nil, fr.err

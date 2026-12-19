@@ -486,3 +486,39 @@ func TestBreakerReleasesProbeOnGoexit(t *testing.T) {
 		}
 	})
 }
+
+// FR-PRG-3, FR-PRG-7, FR-STL-2, D-R5: a hard purge that lands while a
+// request's fetch is in flight reaches that request's stale-if-error
+// fallback. Before v1.3 the fallback judged the epoch its lookup had read,
+// and served the purged body seconds after Purge returned.
+func TestStaleFallbackRechecksPurge(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		o := testorigin.NewChecked(t, 64, 16)
+		o.Default(ccBehavior(200, "max-age=1, stale-if-error=600", "old"))
+		e := newEngine(t, cacheCfg)
+		defer closeEngine(t, e)
+		serve(t, e, getReq("/a"), o)
+		time.Sleep(2 * time.Second)
+
+		gate := make(chan struct{})
+		b := ccBehavior(http.StatusServiceUnavailable, "", "down")
+		b.Gate = gate
+		o.Default(b)
+		type result struct {
+			status int
+			body   string
+		}
+		done := make(chan result, 1)
+		go func() {
+			resp, body := serve(t, e, getReq("/a"), o)
+			done <- result{resp.StatusCode, body}
+		}()
+		synctest.Wait()
+		mustPurge(t, e, weir.Purge{Mode: weir.PurgeHard, URLs: []string{"https://example.com/a"}})
+		time.Sleep(time.Second)
+		close(gate)
+		if r := <-done; r.body == "old" {
+			t.Fatalf("got %d %q: the hard-purged body was served as stale-if-error", r.status, r.body)
+		}
+	})
+}

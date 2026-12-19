@@ -431,7 +431,7 @@ func (e *Engine) miss(ctx context.Context, c *keys.Classified, origin Origin, lk
 		if shed != nil {
 			fr := &flightResult{fetchResult: *shed}
 			if failed(ctx, fr) {
-				return e.onFetchError(sp, fr, false) // the stale entry, when stale-if-error permits it
+				return e.onFetchError(ctx, sp, fr, false) // the stale entry, when stale-if-error permits it
 			}
 			return nil, fr.err
 		}
