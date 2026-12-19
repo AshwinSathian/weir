@@ -99,8 +99,9 @@ func (s *Store) Held(ctx context.Context, k store.Key) (bool, error) {
 		return false, nil
 	}
 	if s.local != nil {
-		s.local.begin(k)
-		_ = s.local.m.Delete(ctx, k)
+		// finish, not a bare Delete: under the stripe lock it also makes a
+		// Get already in flight skip filling its older copy (STO-8).
+		s.local.finish(ctx, k, nil)
 	}
 	cl, err := s.acquire(ctx)
 	if err != nil {
