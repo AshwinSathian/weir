@@ -42,7 +42,25 @@ type storeGuard struct {
 	mu      sync.Mutex
 	openTil time.Time
 	backoff time.Duration // 1s doubling to 30s
+
+	// Invalidation epochs whose write failed (D-R3), applied to this
+	// engine's lookups and retried until the store takes them. Bounded by
+	// pendingMax; past it a local floor invalidates this node's older
+	// entries instead.
+	pmu      sync.Mutex
+	pend     map[store.Tag]store.Epoch
+	floor    time.Time // local invalid floor past pendingMax; never written to the store
+	hasFloor bool
+	npend    atomic.Int32 // len(pend), plus 1 once a floor exists; read without pmu on every epoch check
+	retryAt  atomic.Int64 // unix nanoseconds before which no retry starts
+	spawn    func(func(context.Context)) bool
 }
+
+// pendingMax bounds the failed invalidations kept for retry (P5, NFR-3).
+const pendingMax = 1024
+
+// pendingRetry is the least time between two retries of pending epochs.
+const pendingRetry = time.Second
 
 func newStoreGuard(s store.Store, timeout time.Duration, obs Observer) *storeGuard {
 	sh, _ := s.(store.SharedTagEpochs)
@@ -158,7 +176,15 @@ func (g *storeGuard) newestEpoch(ctx context.Context, tags []store.Tag, since ti
 	} else {
 		ep, ok, err = g.s.NewestEpoch(ctx, tags, since)
 	}
-	return ep, ok, g.exit(ctx, "epoch", err)
+	if err = g.exit(ctx, "epoch", err); err != nil {
+		ep, ok = store.Epoch{}, false
+	}
+	// A pending invalidation applies even when the store did not answer:
+	// T-9 fails open on an epoch error, and this one is known.
+	if ep, ok = g.withPending(tags, since, ep, ok); ok {
+		err = nil
+	}
+	return ep, ok, err
 }
 
 func (g *storeGuard) setEpoch(ctx context.Context, t store.Tag, ep store.Epoch) error {
@@ -168,6 +194,101 @@ func (g *storeGuard) setEpoch(ctx context.Context, t store.Tag, ep store.Epoch) 
 	}
 	defer cancel()
 	return g.exit(ctx, "set-epoch", g.s.SetEpoch(ctx, t, ep))
+}
+
+// invalidateEpoch writes an invalidation epoch (FR-INV-1, FR-INV-2). A
+// write that fails is kept and retried (D-R3): this engine's lookups see it
+// at once, other nodes once the store takes it. Before v1.3 it was dropped,
+// and a store blip lost the RFC 9111 §4.4 invalidation for good.
+func (g *storeGuard) invalidateEpoch(ctx context.Context, t store.Tag, ep store.Epoch) {
+	if g.setEpoch(ctx, t, ep) == nil {
+		return
+	}
+	g.pmu.Lock()
+	if g.pend == nil {
+		g.pend = make(map[store.Tag]store.Epoch)
+	}
+	if _, ok := g.pend[t]; !ok && len(g.pend) >= pendingMax {
+		// Past the bound the invalidation becomes a floor for this node's
+		// lookups only: every entry requested before it revalidates here.
+		// It is never written to the store, so a client flooding distinct
+		// URIs during a store blip cannot invalidate every node's cache.
+		// Other nodes miss these invalidations (06 T-29).
+		if !g.hasFloor || ep.At.After(g.floor) {
+			g.floor, g.hasFloor = ep.At, true
+		}
+		g.npend.Store(int32(len(g.pend)) + 1)
+		g.pmu.Unlock()
+		emit(g.obs, Event{Kind: EvStoreError, Time: time.Now(), Reason: "pending-overflow"})
+		return
+	}
+	if p, ok := g.pend[t]; !ok || severer(ep, p) {
+		g.pend[t] = ep
+	}
+	g.npend.Store(int32(len(g.pend)) + b2i(g.hasFloor))
+	g.pmu.Unlock()
+}
+
+func b2i(b bool) int32 {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// severer reports whether a outranks b as NewestEpoch ranks them: the more
+// severe mode, then the newer time.
+func severer(a, b store.Epoch) bool {
+	if a.Mode != b.Mode {
+		return a.Mode > b.Mode
+	}
+	return a.At.After(b.At)
+}
+
+// withPending folds the pending epochs of tags into the store's answer, and
+// starts a retry of all of them at most once per pendingRetry.
+func (g *storeGuard) withPending(tags []store.Tag, since time.Time, ep store.Epoch, ok bool) (store.Epoch, bool) {
+	if g.npend.Load() == 0 {
+		return ep, ok
+	}
+	g.pmu.Lock()
+	for _, t := range tags {
+		if p, has := g.pend[t]; has && !p.At.Before(since) && (!ok || severer(p, ep)) {
+			ep, ok = p, true
+		}
+	}
+	if fl := (store.Epoch{At: g.floor, Mode: store.EpochInvalid}); g.hasFloor && !fl.At.Before(since) && (!ok || severer(fl, ep)) {
+		ep, ok = fl, true
+	}
+	retry := len(g.pend) > 0
+	g.pmu.Unlock()
+	now := time.Now().UnixNano()
+	if at := g.retryAt.Load(); retry && now >= at && g.spawn != nil && g.retryAt.CompareAndSwap(at, now+int64(pendingRetry)) {
+		g.spawn(g.retryPending)
+	}
+	return ep, ok
+}
+
+// retryPending writes the pending epochs; each written one is dropped unless
+// a newer failure replaced it meanwhile.
+func (g *storeGuard) retryPending(ctx context.Context) {
+	g.pmu.Lock()
+	todo := make(map[store.Tag]store.Epoch, len(g.pend))
+	for t, ep := range g.pend {
+		todo[t] = ep
+	}
+	g.pmu.Unlock()
+	for t, ep := range todo {
+		if g.setEpoch(ctx, t, ep) != nil {
+			return // the store is still failing; the next lookup retries
+		}
+		g.pmu.Lock()
+		if g.pend[t] == ep {
+			delete(g.pend, t)
+		}
+		g.npend.Store(int32(len(g.pend)) + b2i(g.hasFloor))
+		g.pmu.Unlock()
+	}
 }
 
 // purgeEpoch is setEpoch for Engine.Purge. A refused write is reported but

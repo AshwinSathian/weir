@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -176,4 +177,61 @@ func TestStoreGuardTreatsUnservableStatusAsMiss(t *testing.T) {
 			}
 		})
 	}
+}
+
+// P5, NFR-3, D-R3: failed invalidations kept for retry are bounded by
+// pendingMax. Past it they become a floor for this node's lookups only:
+// nothing global is ever written to the shared store, so a client flooding
+// distinct URIs during a store blip cannot invalidate every node's cache,
+// and this node still treats the overflowed URIs as invalid.
+func TestPendingInvalidationsBounded(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &recordEpochs{}
+		s.fail.Store(true)
+		g := newStoreGuard(s, time.Second, nil)
+		at := time.Now()
+		tagOf := func(i int) (tag store.Tag) {
+			tag[0], tag[1] = byte(i), byte(i>>8)
+			return tag
+		}
+		for i := range pendingMax + 10 {
+			g.invalidateEpoch(context.Background(), tagOf(i), store.Epoch{At: at.Add(time.Duration(i)), Mode: store.EpochInvalid})
+		}
+		if n := len(g.pend); n > pendingMax {
+			t.Fatalf("pending = %d, want at most %d", n, pendingMax)
+		}
+		s.fail.Store(false)
+		time.Sleep(time.Minute) // past the store breaker's open period
+		g.retryPending(context.Background())
+		if s.global.Load() {
+			t.Fatal("an epoch on the global tag reached the store")
+		}
+		if n := s.n.Load(); n != pendingMax {
+			t.Fatalf("%d epochs written on recovery, want the %d kept per tag", n, pendingMax)
+		}
+		over := tagOf(pendingMax + 5)
+		if _, ok := g.withPending([]store.Tag{store.TagGlobal(), over}, at, store.Epoch{}, false); !ok {
+			t.Fatal("an overflowed URI is no longer invalid on this node")
+		}
+	})
+}
+
+// recordEpochs counts written epochs and whether one was on the global tag.
+type recordEpochs struct {
+	store.Store
+	fail   atomic.Bool
+	n      atomic.Int64
+	global atomic.Bool
+}
+
+func (*recordEpochs) Info() store.Info { return store.Info{Remote: true} }
+func (s *recordEpochs) SetEpoch(_ context.Context, t store.Tag, _ store.Epoch) error {
+	if s.fail.Load() {
+		return store.ErrUnavailable
+	}
+	s.n.Add(1)
+	if t == store.TagGlobal() {
+		s.global.Store(true)
+	}
+	return nil
 }

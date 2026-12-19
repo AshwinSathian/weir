@@ -6,6 +6,7 @@ Format: one section per release, newest first. Changes land under "Unreleased" i
 
 ### Fixed
 
+- Invalidation: an epoch write that failed (a remote store timing out once, or its breaker open) was dropped, so the copy from before a successful `POST` stayed fresh until its TTL on every node. The engine now applies the failed epoch to its own lookups at once and retries it once a second until the store takes it. At most 1 024 are kept for the store; past that, this node revalidates everything older and other nodes miss the overflowed invalidations.
 - Coalescing: followers of a flight whose origin answered 500, 502, 503 or 504 received the leader's `Set-Cookie`, hop-by-hop fields and body, so one client's session could reach every client that joined it. Followers now get the status and the fields a shared cache could store, and no body when the response is `private` or `no-store`.
 
 ## v1.2.0 (2026-10-22)

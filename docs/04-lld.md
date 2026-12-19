@@ -1,7 +1,7 @@
 # Weir low-level design
 
 Status: v1.0
-Date: 2026-10-22
+Date: 2026-12-19
 Depends on: [01-technical-spec.md](01-technical-spec.md), [02-architecture.md](02-architecture.md), [03-hld.md](03-hld.md)
 
 This document is written for the person (or agent) implementing a milestone. It gives exact type definitions, algorithms, locking rules and pseudo-code. Code may differ in naming of unexported identifiers; exported names, behavior, bounds and locking rules may not change without updating this document in the same commit.
@@ -613,6 +613,8 @@ type storeGuard struct {
 ```
 
 `get`, `set`, `newestEpoch`, `setEpoch`: if the guard is open, return `ErrUnavailable` immediately. If `remote`, wrap the context with `Timeouts.Store` (`context.WithTimeoutCause`). Any error other than `ErrNotFound` is a failure (05 S-3), except when the caller's context ended before the guard's own deadline: a store then returns `ErrUnavailable` (S-2), but a client leaving says nothing about the store, and counting it would let disconnecting clients open the breaker. On a failure emit `EvStoreError` with the operation and increment `fails`; at 5, or on any failure after an open period ended, open for `backoff`, double it and emit `EvStoreBreaker{open}`. A call already in flight that fails while the breaker is open neither reopens it nor doubles the backoff (with `Timeouts.Store` above 1 s, one could fail after the period ended and count as a new failure). After an open period every call goes through; there is no single half-open probe. On success reset `fails`, `openTil` and `backoff`, emitting `EvStoreBreaker{closed}` when the breaker had opened. `ErrNotFound` is a success for guard purposes.
+
+`invalidateEpoch` is `setEpoch` for invalidations (FR-INV-1, FR-INV-2, v1.3, D-R3). A failed write goes into `pend` (tag to epoch, the more severe and newer kept), bounded by `pendingMax` (1 024). A new tag past the bound only raises `floor`, an invalid epoch time applied to every lookup of this engine and never written to the store, and emits `EvStoreError{pending-overflow}`: written as a global epoch it would let one client flooding distinct URIs during a store blip invalidate every node's cache (T-29). The cost is that other nodes miss the overflowed invalidations; this node revalidates every entry older than the floor once. `newestEpoch` folds `pend` into the store's answer for the entry's tags, also when the store call failed (T-9 fails open only on what it does not know), and at most once per `pendingRetry` (1 s) starts `retryPending` through `goBackground`; a retry stops at its first failure and removes each written epoch unless a newer failure replaced it. `npend` mirrors `len(pend)` plus one once a floor exists, so the hit path pays one atomic load while nothing is pending.
 
 `purgeEpoch` is `setEpoch` for `Engine.Purge`: a failed write emits `EvStoreError` and is returned, but does not increment `fails`. The memory store refuses a new hard tag past `MaxHardEpochs` with `ErrUnavailable` (05 E-6); counted, five refusals in a retry loop would open the breaker, turn lookups into misses and refuse `Purge{All}`, the remedy E-6 names. A store that is really down is counted by the requests that find it so. A successful write resets `fails` like any other call. `scrub` (the eager half of `Purge`) follows the same rule: a failure emits `EvStoreError{op: "scrub"}` and is returned, but is not counted, because a keyspace-wide scan is the call most likely to time out on a remote store and the epochs it follows already made the entries unreachable.
 
@@ -1226,7 +1228,7 @@ type Event struct {
 | `EvStaleServed` | a stale response was served | `swr`, `sie`, `shed`, `circuit-open`, `coalesce-timeout` |
 | `EvRefreshDropped` | background refresh not started | `no-slot`, `circuit-open`, `closed` |
 | `EvBreakerState` | breaker transition | `closed`, `open`, `half-open` (new state) |
-| `EvStoreError` | guard saw `ErrUnavailable` | `get`, `set`, `epoch`, `set-epoch`, `scrub` |
+| `EvStoreError` | guard saw `ErrUnavailable` | `get`, `set`, `epoch`, `set-epoch`, `scrub`, `pending-overflow` (a failed invalidation past `pendingMax`, kept only as this node's floor) |
 | `EvStoreBreaker` | store guard opened or closed | `open`, `closed` |
 | `EvKeyRejected` | validation failed | `RequestError.Reason` values |
 | `EvNotStored` | storability failed | `method` (defensive: cacheable forwards are always GET), `status`, `no-store`, `private`, `authorization`, `set-cookie`, `vary-star`, `vary-sensitive`, `vary-strict`, `vary-too-many`, `no-freshness`, `too-large`, `incomplete` (a buffered body that failed mid-read), `stream` (an event-stream response, FR-STR-1), `groups`. A buffered 5xx is `status` |

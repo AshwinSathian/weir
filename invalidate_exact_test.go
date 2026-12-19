@@ -21,10 +21,16 @@ type epochCounter struct {
 	*memory.Store // embedded whole, so the store's optional capabilities stay visible
 	remote        bool
 	n             atomic.Int64
+	fail          atomic.Bool  // SetEpoch fails with ErrUnavailable
+	ok            atomic.Int64 // SetEpoch calls that wrote
 }
 
 func (s *epochCounter) SetEpoch(ctx context.Context, t store.Tag, ep store.Epoch) error {
 	s.n.Add(1)
+	if s.fail.Load() {
+		return store.ErrUnavailable
+	}
+	s.ok.Add(1)
 	return s.Store.SetEpoch(ctx, t, ep)
 }
 
@@ -202,4 +208,42 @@ func TestInvalidationFloodLeavesCacheIntact(t *testing.T) {
 			t.Fatalf("%d of %d untouched entries went back to the origin, want 0", n, entries)
 		}
 	})
+}
+
+// FR-INV-1, RFC 9111 §4.4, D-R3: an invalidation whose epoch write fails is
+// not lost. The engine never serves the pre-POST copy as fresh, and the
+// epoch reaches the store once it answers again, so other nodes sharing it
+// see it too. Before v1.3 the failed write was discarded and the old copy
+// stayed fresh until its TTL.
+func TestInvalidationSurvivesEpochWriteFailure(t *testing.T) {
+	for _, remote := range []bool{false, true} {
+		t.Run("remote="+strconv.FormatBool(remote), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				o := testorigin.New()
+				o.Default(unsafeAnswer(http.StatusOK, nil, "v"))
+				e, st := countedEngine(t, cacheCfg, remote)
+				defer closeEngine(t, e)
+
+				serve(t, e, getReq("/doc"), o)
+				time.Sleep(2 * time.Second)
+				st.fail.Store(true)
+				serve(t, e, postReq("/doc"), o)
+				written := st.ok.Load()
+				st.fail.Store(false)
+				before := o.Calls("/doc")
+				if resp, _ := serve(t, e, getReq("/doc"), o); resp.Cache.Hit && resp.Cache.Stale == weir.StaleNone {
+					t.Fatal("served the pre-POST copy as a fresh hit after a failed invalidation")
+				}
+				if o.Calls("/doc") == before {
+					t.Fatal("the GET after the POST did not reach the origin")
+				}
+				time.Sleep(2 * time.Second)
+				serve(t, e, getReq("/doc"), o) // a lookup notices the store is back
+				time.Sleep(time.Second)
+				if st.ok.Load() == written {
+					t.Fatal("the failed epoch was never written once the store answered again")
+				}
+			})
+		})
+	}
 }
