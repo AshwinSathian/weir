@@ -368,7 +368,7 @@ func TestBuildEntry(t *testing.T) {
 				t.Errorf("times: stored %v request %v fetch %v", e.StoredAt, e.RequestTime, e.FetchDuration)
 			}
 			// 05 E-8: no purge names an origin, so the origin tag is the owner only.
-			if !slices.Equal(e.Tags, []store.Tag{store.TagGlobal(), c.URITag()}) || e.Owner != c.OriginTag() {
+			if !slices.Equal(e.Tags, []store.Tag{store.TagGlobal(), c.URITag(), c.PathTag()}) || e.Owner != c.OriginTag() {
 				t.Error("tags or owner wrong")
 			}
 			if e.Flags != tc.flags {
@@ -641,14 +641,15 @@ func TestCacheGroupsStorability(t *testing.T) {
 				t.Fatalf("not stored: %q", d.reason)
 			}
 			// 05 E-12, T-29: storeGuard.newestEpoch splits Entry.Tags after
-			// the second tag, so this order is load-bearing.
-			want := []store.Tag{store.TagGlobal(), c.URITag()}
+			// the second tag, so this order is load-bearing. D-R10: the path
+			// tag is shared by many entries and sits after the split.
+			want := []store.Tag{store.TagGlobal(), c.URITag(), c.PathTag()}
 			for _, g := range tc.groups {
 				want = append(want, keys.TagGroup(c.Origin, g))
 			}
 			e := buildEntry(cfg, c, resp, nil, testRespTime.Add(-time.Second), testRespTime, d)
 			if !slices.Equal(e.Tags, want) {
-				t.Fatalf("entry has %d tags, want %d: global, URI and one per group", len(e.Tags), len(want))
+				t.Fatalf("entry has %d tags, want %d: global, URI, path and one per group", len(e.Tags), len(want))
 			}
 		})
 	}

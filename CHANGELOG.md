@@ -14,6 +14,8 @@ Format: one section per release, newest first. Changes land under "Unreleased" i
 - `Config.KeyGeneration()` also covers `Bypass.Cookies` and `Bypass.Headers`. Under `ForwardAll` a session cookie reached the origin unkeyed until a bypass rule named it, and the entries stored before stayed reachable. A configuration with neither list set keeps its digest, so upgrading empties no cache; one that sets either gets a new digest once.
 - `SetMode(ModeNormal, 0)` is accepted (the ttl is ignored for `ModeNormal`), and `SetMode` after `Close` returns `ErrClosed`.
 
+- `Purge` by URL: a URL without a query also purges every spelling and query of its path. `/article/`, `//article`, `/x/../article`, `/%61rticle`, `/article;v=1` and `/article?ref=x` were entries of their own that a purge of `/article` left fresh. A URL with a query still purges that URI only. Each entry carries one more tag, and a hard purge of a URL without a query writes two hard epochs toward the memory store's `MaxHardEpochs`. Entries stored by an earlier version are reached by their exact URI only.
+
 ### Added
 
 - `Engine.Mode()` returns the incident mode in effect and when it reverts.

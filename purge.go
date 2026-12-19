@@ -157,7 +157,7 @@ func (e *Engine) Purge(ctx context.Context, p Purge) error {
 		return &RequestError{Reason: "purge-eager"} // FR-PRG-8
 	}
 	// Sized by the operator's own call, not by request input (P5).
-	tags := make([]store.Tag, 0, 1+len(p.URLs)+len(p.Groups))
+	tags := make([]store.Tag, 0, 1+2*len(p.URLs)+len(p.Groups))
 	if p.All {
 		tags = append(tags, keys.TagGlobal()) // FR-PRG-5
 	}
@@ -167,6 +167,13 @@ func (e *Engine) Purge(ctx context.Context, p Purge) error {
 			return fmt.Errorf("%w: purge url %d", err, i) // the index, never the URL's text
 		}
 		tags = append(tags, kc.URITag())
+		if kc.TagQuery == "" {
+			// D-R10: a URL without a query also purges every spelling and
+			// query of its path ("/article/", "//article", "/%61rticle",
+			// "/article?ref=x"). With a query only that URI is purged, so
+			// "/search?q=a" does not empty every search.
+			tags = append(tags, kc.PathTag())
+		}
 	}
 	if len(p.Groups) > 0 || p.Origin != "" { // an Origin nothing uses is still checked
 		kc, err := e.classifyURL(p.Origin, true)

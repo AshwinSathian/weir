@@ -564,7 +564,7 @@ func (e *Engine) markShareable(c *keys.Classified, fr *flightResult) {
 		return
 	}
 	fr.shareable, fr.shareVary = true, d.varyNames
-	fr.shareTags = []store.Tag{store.TagGlobal(), c.URITag()}
+	fr.shareTags = []store.Tag{store.TagGlobal(), c.URITag(), c.PathTag()}
 	for _, g := range d.groups {
 		fr.shareTags = append(fr.shareTags, keys.TagGroup(c.Origin, g))
 	}
