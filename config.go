@@ -464,56 +464,63 @@ func dedupe(s []string, norm func(string) string) []string {
 // (MaxObjectBytes against store.MaxObjectBytes) runs in New once the store
 // exists.
 func (c *Config) validate() error {
+	// D-R8: a field that sizes a preallocated structure, a per-request scan
+	// or a queue walk has a ceiling, so a typo is an error at New and not an
+	// out-of-memory kill or a lock held for seconds. max 0: no ceiling.
 	for _, f := range []struct {
 		name string
 		v    int64
+		max  int64
 	}{
-		{"Key.MaxVaryHeaders", int64(c.Key.MaxVaryHeaders)},
-		{"Key.MaxVariants", int64(c.Key.MaxVariants)},
-		{"Storable.MaxObjectBytes", c.Storable.MaxObjectBytes},
-		{"Freshness.JitterMinLifetime", int64(c.Freshness.JitterMinLifetime)},
-		{"Freshness.HeuristicMax", int64(c.Freshness.HeuristicMax)},
-		{"Freshness.DefaultTTL", int64(c.Freshness.DefaultTTL)},
-		{"Freshness.DefaultStaleWhileRevalidate", int64(c.Freshness.DefaultStaleWhileRevalidate)},
-		{"Freshness.DefaultStaleIfError", int64(c.Freshness.DefaultStaleIfError)},
-		{"Freshness.Keep", int64(c.Freshness.Keep)},
-		{"Coalesce.LeaderMaxAge", int64(c.Coalesce.LeaderMaxAge)},
-		{"Coalesce.FollowerMaxWait", int64(c.Coalesce.FollowerMaxWait)},
-		{"Coalesce.HitForMissTTL", int64(c.Coalesce.HitForMissTTL)},
-		{"Limiter.MaxConcurrent", int64(c.Limiter.MaxConcurrent)},
-		{"Limiter.AdaptiveMax", int64(c.Limiter.AdaptiveMax)},
-		{"Limiter.MaxQueue", int64(c.Limiter.MaxQueue)},
-		{"Limiter.MaxQueueWait", int64(c.Limiter.MaxQueueWait)},
-		{"Limiter.MaxPerPartition", int64(c.Limiter.MaxPerPartition)},
-		{"Limiter.PartitionHeadroom", int64(c.Limiter.PartitionHeadroom)},
-		{"Limiter.ReserveForeground", int64(c.Limiter.ReserveForeground)},
-		{"Limiter.MaxPerHost", int64(c.Limiter.MaxPerHost)},
-		{"Limiter.MaxPerClient", int64(c.Limiter.MaxPerClient)},
-		{"Limiter.MaxUpload", int64(c.Limiter.MaxUpload)},
-		{"Breaker.Window", int64(c.Breaker.Window)},
-		{"Breaker.MinRequests", int64(c.Breaker.MinRequests)},
-		{"Breaker.OpenFor", int64(c.Breaker.OpenFor)},
-		{"Breaker.MaxOpenFor", int64(c.Breaker.MaxOpenFor)},
-		{"Breaker.HalfOpenProbes", int64(c.Breaker.HalfOpenProbes)},
-		{"Breaker.MinPartitions", int64(c.Breaker.MinPartitions)},
-		{"Negative.TTL", int64(c.Negative.TTL)},
-		{"MissRate.Window", int64(c.MissRate.Window)},
-		{"MissRate.TopK", int64(c.MissRate.TopK)},
-		{"MissRate.MinMisses", int64(c.MissRate.MinMisses)},
-		{"Warm.Concurrency", int64(c.Warm.Concurrency)},
-		{"Timeouts.Origin", int64(c.Timeouts.Origin)},
-		{"Timeouts.Background", int64(c.Timeouts.Background)},
-		{"Timeouts.Store", int64(c.Timeouts.Store)},
-		{"Timeouts.StreamIdle", int64(c.Timeouts.StreamIdle)},
-		{"Limits.MaxPathBytes", int64(c.Limits.MaxPathBytes)},
-		{"Limits.MaxQueryBytes", int64(c.Limits.MaxQueryBytes)},
-		{"Limits.MaxQueryParams", int64(c.Limits.MaxQueryParams)},
-		{"Limits.MaxKeyedHeaderBytes", int64(c.Limits.MaxKeyedHeaderBytes)},
-		{"Limits.MaxGroups", int64(c.Limits.MaxGroups)},
-		{"Limits.MaxGroupBytes", int64(c.Limits.MaxGroupBytes)},
+		{"Key.MaxVaryHeaders", int64(c.Key.MaxVaryHeaders), 64},
+		{"Key.MaxVariants", int64(c.Key.MaxVariants), 256},
+		{"Storable.MaxObjectBytes", c.Storable.MaxObjectBytes, 0},
+		{"Freshness.JitterMinLifetime", int64(c.Freshness.JitterMinLifetime), 0},
+		{"Freshness.HeuristicMax", int64(c.Freshness.HeuristicMax), 0},
+		{"Freshness.DefaultTTL", int64(c.Freshness.DefaultTTL), 0},
+		{"Freshness.DefaultStaleWhileRevalidate", int64(c.Freshness.DefaultStaleWhileRevalidate), 0},
+		{"Freshness.DefaultStaleIfError", int64(c.Freshness.DefaultStaleIfError), 0},
+		{"Freshness.Keep", int64(c.Freshness.Keep), 0},
+		{"Coalesce.LeaderMaxAge", int64(c.Coalesce.LeaderMaxAge), 0},
+		{"Coalesce.FollowerMaxWait", int64(c.Coalesce.FollowerMaxWait), 0},
+		{"Coalesce.HitForMissTTL", int64(c.Coalesce.HitForMissTTL), 0},
+		{"Limiter.MaxConcurrent", int64(c.Limiter.MaxConcurrent), 1 << 16},
+		{"Limiter.AdaptiveMax", int64(c.Limiter.AdaptiveMax), 1 << 16},
+		{"Limiter.MaxQueue", int64(c.Limiter.MaxQueue), 1 << 16},
+		{"Limiter.MaxQueueWait", int64(c.Limiter.MaxQueueWait), 0},
+		{"Limiter.MaxPerPartition", int64(c.Limiter.MaxPerPartition), 0},
+		{"Limiter.PartitionHeadroom", int64(c.Limiter.PartitionHeadroom), 0},
+		{"Limiter.ReserveForeground", int64(c.Limiter.ReserveForeground), 0},
+		{"Limiter.MaxPerHost", int64(c.Limiter.MaxPerHost), 0},
+		{"Limiter.MaxPerClient", int64(c.Limiter.MaxPerClient), 0},
+		{"Limiter.MaxUpload", int64(c.Limiter.MaxUpload), 0},
+		{"Breaker.Window", int64(c.Breaker.Window), 0},
+		{"Breaker.MinRequests", int64(c.Breaker.MinRequests), 0},
+		{"Breaker.OpenFor", int64(c.Breaker.OpenFor), 0},
+		{"Breaker.MaxOpenFor", int64(c.Breaker.MaxOpenFor), 0},
+		{"Breaker.HalfOpenProbes", int64(c.Breaker.HalfOpenProbes), 0},
+		{"Breaker.MinPartitions", int64(c.Breaker.MinPartitions), 0},
+		{"Negative.TTL", int64(c.Negative.TTL), int64(time.Hour)},
+		{"MissRate.Window", int64(c.MissRate.Window), 0},
+		{"MissRate.TopK", int64(c.MissRate.TopK), 4096},
+		{"MissRate.MinMisses", int64(c.MissRate.MinMisses), 0},
+		{"Warm.Concurrency", int64(c.Warm.Concurrency), 0},
+		{"Timeouts.Origin", int64(c.Timeouts.Origin), 0},
+		{"Timeouts.Background", int64(c.Timeouts.Background), 0},
+		{"Timeouts.Store", int64(c.Timeouts.Store), 0},
+		{"Timeouts.StreamIdle", int64(c.Timeouts.StreamIdle), 0},
+		{"Limits.MaxPathBytes", int64(c.Limits.MaxPathBytes), 1 << 20},
+		{"Limits.MaxQueryBytes", int64(c.Limits.MaxQueryBytes), 1 << 20},
+		{"Limits.MaxQueryParams", int64(c.Limits.MaxQueryParams), 1 << 16},
+		{"Limits.MaxKeyedHeaderBytes", int64(c.Limits.MaxKeyedHeaderBytes), 1 << 16},
+		{"Limits.MaxGroups", int64(c.Limits.MaxGroups), 1024},
+		{"Limits.MaxGroupBytes", int64(c.Limits.MaxGroupBytes), 4096},
 	} {
 		if f.v < 0 {
 			return invalid(f.name, "negative")
+		}
+		if f.max > 0 && f.v > f.max {
+			return invalid(f.name, fmt.Sprintf("above %d", f.max))
 		}
 	}
 	for _, f := range []struct {
@@ -612,6 +619,38 @@ func (c *Config) validate() error {
 		if keys.Unforwardable(n) {
 			return invalid("Key.Headers", fmt.Sprintf("%q is never forwarded, so it cannot be keyed%s", n, cookieHint(n, "Key.Cookies")))
 		}
+	}
+	if slices.Contains(c.Key.AcceptEncoding, "*") {
+		return invalid("Key.AcceptEncoding", `"*" names no coding`)
+	}
+	for _, n := range c.Key.Cookies {
+		if slices.Contains(c.Bypass.Cookies, n) {
+			return invalid("Key.Cookies", fmt.Sprintf("%q is also in Bypass.Cookies, which wins", n))
+		}
+	}
+	for _, f := range []struct {
+		name string
+		list []string
+	}{{"Key.QueryDrop", c.Key.QueryDrop}, {"Key.QueryKeep", c.Key.QueryKeep}} {
+		if slices.Contains(f.list, "") {
+			return invalid(f.name, "empty name")
+		}
+	}
+	for _, n := range c.Key.QueryKeep {
+		if slices.Contains(c.Key.QueryDrop, n) {
+			return invalid("Key.QueryKeep", fmt.Sprintf("%q is also in Key.QueryDrop, which wins", n))
+		}
+	}
+	// An empty entry matched every response without a Content-Type and
+	// silently stopped storing them.
+	for _, t := range c.Storable.StreamTypes {
+		typ, sub, ok := strings.Cut(t, "/")
+		if !ok || !isToken(typ) || !isToken(sub) {
+			return invalid("Storable.StreamTypes", fmt.Sprintf("%q is not a media type", t))
+		}
+	}
+	if c.Breaker.HalfOpenProbes > c.Limiter.MaxConcurrent {
+		return invalid("Breaker.HalfOpenProbes", "above Limiter.MaxConcurrent")
 	}
 	for _, n := range c.Forward.Allow {
 		switch {

@@ -20,15 +20,19 @@ type modeState struct {
 }
 
 // SetMode switches the incident mode for ttl, after which it reverts to
-// ModeNormal (FR-MODE-1, D33). ttl must be in (0, 24 h]. Modes are not
+// ModeNormal (FR-MODE-1, D33). ttl must be in (0, 24 h]; ModeNormal ignores
+// it, so SetMode(ModeNormal, 0) ends an incident mode. Modes are not
 // persisted. It returns an error wrapping ErrInvalidConfig for a bad mode
-// or ttl. Expiry is noticed, and its EvMode emitted, by the first Serve
-// after the ttl runs out.
+// or ttl, and ErrClosed once Close has started. Expiry is noticed, and its
+// EvMode emitted, by the first Serve after the ttl runs out.
 func (e *Engine) SetMode(m Mode, ttl time.Duration) error {
+	if e.closed.Load() {
+		return ErrClosed
+	}
 	if int(m) >= len(modeNames) {
 		return invalid("mode", "unknown")
 	}
-	if ttl <= 0 || ttl > maxModeTTL {
+	if m != ModeNormal && (ttl <= 0 || ttl > maxModeTTL) {
 		return invalid("ttl", "must be in (0, 24h]") // T-42: no mode is forgotten for days
 	}
 	var st *modeState
@@ -38,6 +42,16 @@ func (e *Engine) SetMode(m Mode, ttl time.Duration) error {
 	e.mode.Store(st)
 	e.modeChanged(m)
 	return nil
+}
+
+// Mode returns the incident mode in effect and when it reverts to
+// ModeNormal; the time is zero for ModeNormal.
+func (e *Engine) Mode() (Mode, time.Time) {
+	st := e.mode.Load()
+	if st == nil || !time.Now().Before(st.until) {
+		return ModeNormal, time.Time{}
+	}
+	return st.mode, st.until
 }
 
 // currentMode returns the incident mode, reverting an expired one first.

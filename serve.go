@@ -1,10 +1,10 @@
 package weir
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"slices"
 	"strconv"
@@ -75,8 +75,16 @@ func (e *Engine) serve(ctx context.Context, req *Request, origin Origin, c *keys
 	if e.closed.Load() {
 		return nil, ErrClosed
 	}
-	if req == nil {
+	// Caller bugs are refused here, on the caller's goroutine: a nil ctx or
+	// origin used to panic inside an engine goroutine, where no caller can
+	// recover it, or came back as an origin failure (502).
+	switch {
+	case req == nil:
 		return nil, &RequestError{Reason: "nil-request"}
+	case ctx == nil:
+		return nil, &RequestError{Reason: "nil-context"}
+	case origin == nil:
+		return nil, &RequestError{Reason: "nil-origin"}
 	}
 	// The forwarded header is built when a path first needs it (shared):
 	// a hit reads only the key (NFR-5).
@@ -577,7 +585,7 @@ func (e *Engine) markShareable(c *keys.Classified, fr *flightResult) {
 		return
 	}
 	fr.shareable, fr.shareVary = true, d.varyNames
-	fr.shareTags = []store.Tag{store.TagGlobal(), c.URITag()}
+	fr.shareTags = []store.Tag{store.TagGlobal(), c.URITag(), c.PathTag()}
 	for _, g := range d.groups {
 		fr.shareTags = append(fr.shareTags, keys.TagGroup(c.Origin, g))
 	}
@@ -600,7 +608,14 @@ func (e *Engine) respond(c *keys.Classified, fr *flightResult) *Response {
 		closeBody(resp) // an over-size or event-stream body is canceled, not downloaded
 		resp.Body = http.NoBody
 	case !fr.over && !fr.stream && len(fr.body) > 0:
-		resp.Body = io.NopCloser(bytes.NewReader(fr.body))
+		bb := &storedBody{}
+		bb.Reset(fr.body)
+		resp.Body = bb
+		// The whole body is in memory, so its length is known: with it the
+		// adapter writes the response in one piece instead of flushing
+		// chunks of a body that has already arrived (review PERF-11). The
+		// map is this response's own; the stored entry has a clone.
+		resp.Header["Content-Length"] = []string{strconv.Itoa(len(fr.body))}
 	}
 	return e.finish(resp, fr.ci)
 }

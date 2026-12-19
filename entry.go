@@ -64,7 +64,10 @@ func buildEntry(cfg *Config, c *keys.Classified, resp *Response, body []byte, re
 		// every entry of an origin shares would turn one false positive of
 		// the store's epoch sketch into a revalidation of them all (T-29,
 		// 05 E-8). The origin tag is the Owner only (FR-FAIR-2).
-		Tags:  []store.Tag{store.TagGlobal(), c.URITag()},
+		// D-R10: the path tag follows the URI tag. It is shared by every
+		// spelling and query of the path, so it sits with the group tags
+		// after entryOwnTags and never carries an invalid epoch.
+		Tags:  []store.Tag{store.TagGlobal(), c.URITag(), c.PathTag()},
 		Owner: c.OriginTag(),
 	}
 	for _, g := range d.groups { // at most Limits.MaxGroups (FR-STO-10)

@@ -93,6 +93,9 @@ func New(cfg Config) (*Engine, error) {
 	if err != nil {
 		return nil, err
 	}
+	if c.Observer != nil {
+		c.Observer = &guardedObserver{obs: c.Observer, log: c.Logger}
+	}
 	own := c.Store == nil
 	if own {
 		n, fromLimit := defaultStoreBytes(debug.SetMemoryLimit(-1))

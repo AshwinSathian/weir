@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -352,7 +353,9 @@ func TestSoftPurgeRepeatsEndWithTheSecond(t *testing.T) {
 // Purge{All}, the remedy E-6 names, still works.
 func TestCappedHardPurgeKeepsStoreBreakerClosed(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		st, err := memory.New(memory.Config{MaxHardEpochs: 1})
+		// D-R10: a hard purge of a URL without a query writes its URI and
+		// path epochs, two of the cap.
+		st, err := memory.New(memory.Config{MaxHardEpochs: 2})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -689,7 +692,9 @@ func TestPurgeGroupsAndStoreErrors(t *testing.T) {
 		serve(t, e, getReq("/a"), o)
 		time.Sleep(time.Second)
 		mustPurge(t, e, weir.Purge{Origin: "HTTPS://Example.com:443", Groups: []string{"g", "h", "", strings.Repeat("x", 128)}})
-		mustPurge(t, e, weir.Purge{})
+		if err := e.Purge(t.Context(), weir.Purge{}); !errors.Is(err, weir.ErrInvalidRequest) {
+			t.Fatalf("empty Purge = %v, want a request error", err)
+		}
 		err = e.Purge(t.Context(), weir.Purge{Mode: weir.PurgeHard, URLs: []string{"https://example.com/a", "https://example.com/b"}})
 		if !errors.Is(err, store.ErrUnavailable) {
 			t.Fatalf("hard purge past MaxHardEpochs = %v, want store.ErrUnavailable", err)
@@ -1410,4 +1415,41 @@ func TestSharedTagsKeepURIInvalidationUnderFlood(t *testing.T) {
 			t.Fatalf("/a was a hit after a POST to it (%s), want a validation", resp.Header.Get("Cache-Status"))
 		}
 	})
+}
+
+// D-R10, review SEC-3: a purge of a URL without a query reaches every
+// spelling and query of its path; a purge with a query reaches that URI
+// only.
+func TestPurgeReachesPathSpellings(t *testing.T) {
+	spellings := []string{"/article", "/article/", "//article", "/./article", "/x/../article", "/article;v=1", "/%61rticle", "/article?keep=1"}
+	for _, mode := range []weir.PurgeMode{weir.PurgeSoft, weir.PurgeHard} {
+		t.Run(fmt.Sprint(mode), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				o := testorigin.NewChecked(t, 64, 16)
+				o.Default(purgeable("v"))
+				e := newEngine(t, cacheCfg)
+				defer closeEngine(t, e)
+				reqs := make([]*weir.Request, 0, len(spellings))
+				for _, s := range spellings {
+					r := getReq(s)
+					r.Path, r.RawQuery, _ = strings.Cut(s, "?")
+					reqs = append(reqs, r)
+					serve(t, e, r, o)
+				}
+				other := getReq("/search")
+				other.RawQuery = "q=a"
+				serve(t, e, other, o)
+				time.Sleep(time.Second)
+				mustPurge(t, e, weir.Purge{Mode: mode, URLs: []string{"https://example.com/article", "https://example.com/search?q=b"}})
+				for i, r := range reqs {
+					if resp, _ := serve(t, e, r, o); resp.Cache.Hit && resp.Cache.Stale == weir.StaleNone {
+						t.Errorf("%s: fresh hit after the purge of /article", spellings[i])
+					}
+				}
+				if resp, _ := serve(t, e, other, o); !resp.Cache.Hit || resp.Cache.Stale != weir.StaleNone {
+					t.Errorf("/search?q=a: %+v, want a fresh hit (only q=b was purged)", resp.Cache)
+				}
+			})
+		})
+	}
 }

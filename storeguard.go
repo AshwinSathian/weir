@@ -22,7 +22,8 @@ const (
 )
 
 // entryOwnTags is how many leading Entry.Tags belong to one entry: global
-// and URI. buildEntry appends the group tags after them.
+// and URI. buildEntry appends the path tag (D-R10) and the group tags after
+// them; those are shared by many entries.
 const entryOwnTags = 2
 
 // errStoreTimeout is the cause set on a remote call's Timeouts.Store

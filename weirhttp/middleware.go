@@ -3,6 +3,7 @@ package weirhttp
 import (
 	"context"
 	"net/http"
+	"time"
 
 	"github.com/AshwinSathian/weir"
 	"github.com/AshwinSathian/weir/internal/keys"
@@ -24,9 +25,14 @@ func Middleware(e *weir.Engine, origin weir.Origin) func(http.Handler) http.Hand
 				return
 			}
 			// A client that leaves must not hold the origin stream open until
-			// the idle timeout: closing the body ends the blocked read.
-			stop := context.AfterFunc(r.Context(), func() { _ = resp.Body.Close() })
-			defer stop()
+			// the idle timeout: closing the body ends the blocked read. Only
+			// a live origin stream holds anything (the engine wraps every one
+			// in a body with StreamIdle); a body in memory needs no hook,
+			// which saved three allocations per hit (review PERF-12).
+			if _, live := resp.Body.(interface{ StreamIdle() time.Duration }); live {
+				stop := context.AfterFunc(r.Context(), func() { _ = resp.Body.Close() })
+				defer stop()
+			}
 			if err := WriteResponse(w, resp); err != nil {
 				AbortIfLive(r)
 			}

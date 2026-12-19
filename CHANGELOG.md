@@ -62,6 +62,27 @@ Format: one section per release, newest first. Changes land under "Unreleased" i
 - Eager purge: the scrub ran under `Timeouts.Store` (50 ms by default) whatever deadline the caller passed, so `Purge{Hard, Eager}` against a Valkey store with more than a few thousand keys returned `ErrUnavailable` with a partial count. It now runs under the caller's context.
 - Invalidation: an epoch write that failed (a remote store timing out once, or its breaker open) was dropped, so the copy from before a successful `POST` stayed fresh until its TTL on every node. The engine now applies the failed epoch to its own lookups at once and retries it once a second until the store takes it. At most 1 024 are kept for the store; past that, this node treats everything older as purged in the same mode (soft or invalid) and other nodes miss the overflowed invalidations.
 - Coalescing: followers of a flight whose origin answered 500, 502, 503 or 504 received the leader's `Set-Cookie`, hop-by-hop fields and body, so one client's session could reach every client that joined it. Followers now get the status and the fields a shared cache could store, and no body when the response is `private` or `no-store`.
+### Changed behavior
+
+- `New` refuses more configurations with `ErrInvalidConfig`. Ceilings on fields that size a structure or a per-request scan: `Key.MaxVaryHeaders` 64, `Key.MaxVariants` 256, `Limiter.MaxConcurrent`, `Limiter.AdaptiveMax` and `Limiter.MaxQueue` 65536, `MissRate.TopK` 4096, `Negative.TTL` one hour, `Limits.MaxPathBytes` and `Limits.MaxQueryBytes` 1 MiB, `Limits.MaxQueryParams` and `Limits.MaxKeyedHeaderBytes` 65536, `Limits.MaxGroups` 1024, `Limits.MaxGroupBytes` 4096; `Breaker.HalfOpenProbes` may not exceed `Limiter.MaxConcurrent`. `MissRate.TopK: math.MaxInt32` used to kill the process at `New`.
+- `New` refuses settings that can never take effect: an entry of `Storable.StreamTypes` that is not `type/subtype` (an empty entry stopped storage of every response without a `Content-Type`), a cookie in both `Key.Cookies` and `Bypass.Cookies`, a name in both `Key.QueryKeep` and `Key.QueryDrop`, an empty name in either, and `*` in `Key.AcceptEncoding`.
+- An `Observer` panic is recovered: the event is dropped and the first panic is logged at error level. Before, a panic on `EvFetchEnd` was answered as an origin error (502) and counted by the breaker.
+- `Serve` and `Warm` with a nil context, a nil origin or (`Warm`) a nil request sequence return a `RequestError` (`nil-context`, `nil-origin`, `nil-requests`). Before, a nil context panicked inside an engine goroutine and a nil origin came back as an origin panic.
+- `Purge` with nothing to purge returns a `RequestError` with reason `purge-empty`, where it returned nil.
+- `Config.KeyGeneration()` also covers `Bypass.Cookies` and `Bypass.Headers`. Under `ForwardAll` a session cookie reached the origin unkeyed until a bypass rule named it, and the entries stored before stayed reachable. A configuration with neither list set keeps its digest, so upgrading empties no cache; one that sets either gets a new digest once.
+- `SetMode(ModeNormal, 0)` is accepted (the ttl is ignored for `ModeNormal`), and `SetMode` after `Close` returns `ErrClosed`.
+
+- `Purge` by URL: a URL without a query also purges every spelling and query of its path. `/article/`, `//article`, `/x/../article`, `/%61rticle`, `/article;v=1` and `/article?ref=x` were entries of their own that a purge of `/article` left fresh. A URL with a query still purges that URI only. Each entry carries one more tag, and a hard purge of a URL without a query writes two hard epochs toward the memory store's `MaxHardEpochs`. Entries stored by an earlier version are reached by their exact URI only.
+
+- A buffered miss carries `Content-Length` (the length of the body read), so `weirhttp` writes it in one piece instead of flushing 32 KiB chunks of a body that has already arrived.
+
+### Added
+
+- `Engine.Mode()` returns the incident mode in effect and when it reverts.
+
+### Performance
+
+- `weirhttp`: a hit through `Handler` or `Middleware` with eight origin header fields and a 64 KiB body went from 21 allocations and 2,480 B to 14 and 1,544 B (`BenchmarkHandlerHit`, new). `WriteResponse` copies the header into `w.Header()` without cloning it first, and `Middleware` registers its client-gone hook only for a body that still streams from the origin.
 
 ## v1.2.0 (2026-10-22)
 

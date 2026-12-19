@@ -30,6 +30,14 @@ func (e *Engine) Warm(ctx context.Context, reqs iter.Seq[*Request], origin Origi
 	if e.closed.Load() {
 		return WarmStats{}, ErrClosed
 	}
+	switch {
+	case ctx == nil:
+		return WarmStats{}, &RequestError{Reason: "nil-context"}
+	case reqs == nil:
+		return WarmStats{}, &RequestError{Reason: "nil-requests"}
+	case origin == nil:
+		return WarmStats{}, &RequestError{Reason: "nil-origin"}
+	}
 	// Workers are engine goroutines (04 §12): Close cancels them through
 	// bgCtx after its grace period, and a caller leaving cancels them too.
 	wctx, cancel := context.WithCancel(ctx)
