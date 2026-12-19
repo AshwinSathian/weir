@@ -84,9 +84,18 @@ profile() {
 origin_calls() { load "curl -sf http://origin:9001/stats | jq '.\"$1\".calls // 0'" || true; }
 
 # attack <dir> <test> <targets args> <rate> <duration>: one vegeta run, its
-# JSON and hdrplot reports kept as <dir>/<test>.json and .hdr.
+# JSON and hdrplot reports kept as <dir>/<test>.json and .hdr. <test>.load
+# holds, before and after the attack, the load generator's own cgroup CPU
+# (usage_usec) and the Docker VM's busy and total CPU from /proc/stat
+# (jiffies; busy is user, nice, system, irq, softirq and steal). The VM
+# figure includes the network work no container is charged for: it is what
+# places a saturation outside the cache (benchmarks.md, "Where the 64 KiB
+# p99 tail comes from"). p99-by-rate.sh prints both.
 attack() {
-  load "compare targets $3 > /tmp/t && vegeta attack -targets=/tmp/t -rate=$4 -duration=$5 -timeout=10s > /tmp/r.bin \
+  # shellcheck disable=SC2016 # expanded in the load container
+  local snap='echo "$(awk "/^usage_usec/ {print \$2}" /sys/fs/cgroup/cpu.stat) $(awk "/^cpu / {print \$2+\$3+\$4+\$7+\$8+\$9, \$2+\$3+\$4+\$5+\$6+\$7+\$8+\$9}" /proc/stat)"'
+  load "compare targets $3 > /tmp/t && s0=\$($snap) && vegeta attack -targets=/tmp/t -rate=$4 -duration=$5 -timeout=10s > /tmp/r.bin \
+    && echo \"\$s0 \$($snap)\" > /$1/$2.load \
     && vegeta report -type=json < /tmp/r.bin > /$1/$2.json && vegeta report -type=hdrplot < /tmp/r.bin > /$1/$2.hdr"
 }
 

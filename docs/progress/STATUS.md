@@ -7,7 +7,7 @@ Card state: ready
 Branch: main
 PR: none open
 Next card: none open. Candidates are in docs/cards/23-review-v1.3.md "Not in v1.3.0".
-Next release: not planned. The measurement items from 2026-10-23 (control CPU in `speed.sh`, the caddy-weir p99 profile, the pointer-light layout) are still open.
+Next release: not planned. The measurement items from 2026-10-23 still open: control CPU in `speed.sh` (the load generator and Docker VM CPU are recorded since 2026-12-19; a speed round on a quiet machine with 8 Docker CPUs would place the 64 KiB saturation at 20 250 requests a second, benchmarks.md, "Where the 64 KiB p99 tail comes from") and the pointer-light layout. The caddy-weir p99 profile is done: the tail is the load step's, not Weir's.
 
 ## Waiting on Ashwin
 
