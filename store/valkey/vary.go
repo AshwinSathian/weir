@@ -1,6 +1,7 @@
 package valkey
 
 import (
+	"bytes"
 	"context"
 	"time"
 
@@ -12,7 +13,9 @@ import (
 // SetVarySpec stores next at k if the record there is still prev, the entry
 // Get returned (nil: no live record), in one server-side script (store.VarySetter,
 // 05 V-1). prev is compared as its encoding: the codec writes headers in
-// sorted order, so decoding then encoding reproduces the stored bytes.
+// sorted order, so decoding then encoding reproduces the stored bytes,
+// unless a newer codec wrote fields this one skips; swapOverReencoded
+// covers that case.
 //
 // A next the store would decline (past its expiry, or the codec rejects it)
 // is reported as swapped with the record at k left alone, like Set (S-4).
@@ -57,10 +60,41 @@ func (s *Store) setVarySpecRemote(ctx context.Context, k store.Key, prev, next *
 	if err != nil {
 		return false, mapError(err)
 	}
-	if swapped || prev != nil {
-		return swapped, nil
+	if swapped {
+		return true, nil
+	}
+	if prev != nil {
+		return s.swapOverReencoded(ctx, cl, key, want, val, pxat)
 	}
 	return s.swapOverStale(ctx, cl, key, val, pxat)
+}
+
+// swapOverReencoded handles a prev that lost only because the stored bytes
+// are not its encoding: a newer codec wrote fields this one skips, so
+// Encode(Decode(stored)) differs from stored (STO-11). It reads the record,
+// and if it decodes to prev it swaps against the bytes actually stored, so a
+// concurrent writer still wins. The two round trips share one callCtx
+// deadline (05 §7).
+func (s *Store) swapOverReencoded(ctx context.Context, cl client, key string, want, val []byte, pxat int64) (bool, error) {
+	raw, err := cl.getEntry(ctx, key, s.cfg.MaxObjectBytes)
+	if valkey.IsValkeyNil(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, mapError(err)
+	}
+	e, err := store.Decode(raw, s.cfg.MaxObjectBytes)
+	if err != nil {
+		return false, nil
+	}
+	if re, err := store.Encode(e); err != nil || !bytes.Equal(re, want) || bytes.Equal(raw, want) {
+		return false, nil // a different record, or the plain loss the script saw
+	}
+	swapped, err := cl.evalVarySet(ctx, key, raw, true, val, pxat)
+	if err != nil {
+		return false, mapError(err)
+	}
+	return swapped, nil
 }
 
 // swapOverStale handles a nil prev that lost: Get reports a record past its
