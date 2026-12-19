@@ -71,6 +71,9 @@ func ParseResponse(h http.Header) ResponseDirectives {
 		if len(h[name]) > 0 && (!ok || t.from != name) {
 			r := parseCacheControl(h[name])
 			cc.NoStore, cc.NoCache, cc.Private = cc.NoStore || r.NoStore, cc.NoCache || r.NoCache, cc.Private || r.Private
+			// must-understand lifts only the no-store of the field it came
+			// with; an ignored field's no-store has no such field.
+			cc.MustUnderstand = cc.MustUnderstand && !r.NoStore
 		}
 	}
 	if !ok {

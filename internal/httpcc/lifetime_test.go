@@ -278,7 +278,11 @@ func TestStaleWindows(t *testing.T) {
 		{"proxy-revalidate forbids stale", "max-age=60, proxy-revalidate, stale-while-revalidate=5", 0, 0},
 		{"no-cache forbids stale", "no-cache, stale-if-error=7", 0, 0},
 		{"qualified no-cache forbids stale", `no-cache="Set-Cookie", stale-if-error=7`, 0, 0},
-		{"invalid origin value is zero, not the default", "max-age=60, stale-while-revalidate=x", 0, time.Hour},
+		// RFC 9111 §4.2.1, FR-FRS-2: a field whose freshness is unusable
+		// permits no stale serving either, from the origin or the defaults.
+		{"invalid origin value forbids stale", "max-age=60, stale-while-revalidate=x", 0, 0},
+		{"conflicting max-age forbids an explicit SWR", "max-age=60, max-age=5, stale-while-revalidate=600", 0, 0},
+		{"conflicting max-age forbids the defaults", "max-age=60, max-age=5", 0, 0},
 	}
 	t.Run("operator defaults clamp to the delta-seconds ceiling", func(t *testing.T) {
 		big := Config{DefaultSWR: math.MaxInt64, DefaultSIE: math.MaxInt64}

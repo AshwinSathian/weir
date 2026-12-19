@@ -75,9 +75,10 @@ func Jitter(lt time.Duration, frac float64, minLT time.Duration, u float64) time
 
 // StaleWindows returns the SWR and SIE windows a response permits
 // (FR-STL-1 to FR-STL-3). Each operator default applies only when the origin
-// sent neither its own directive nor s-maxage; an invalid origin value is 0.
+// sent neither its own directive nor s-maxage. A field whose freshness is
+// unusable (FR-FRS-2, RFC 9111 §4.2.1) permits no stale serving.
 func StaleWindows(d ResponseDirectives, cfg Config) (swr, sie time.Duration) {
-	if d.MustRevalidate || d.ProxyRevalidate || d.NoCache {
+	if d.MustRevalidate || d.ProxyRevalidate || d.NoCache || d.Unusable() {
 		return 0, 0
 	}
 	return window(d.SWR, d.SMaxAge.Set, cfg.DefaultSWR), window(d.SIE, d.SMaxAge.Set, cfg.DefaultSIE)

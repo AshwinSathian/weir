@@ -17,12 +17,15 @@ import (
 // every field, Set-Cookie included (FR-STO-6).
 func buildEntry(cfg *Config, c *keys.Classified, resp *Response, body []byte, reqTime, respTime time.Time, d storeDecision) *store.Entry {
 	h := storedHeader(resp.Header, cfg.Storable.StripSetCookie)
+	varyAcceptEncoding(h, &d)
 	date, ok := httpcc.ParseDate(h.Get("Date"))
 	if !ok { // FR-STO-13
 		date = respTime
 		h["Date"] = []string{respTime.UTC().Format(http.TimeFormat)}
 	}
-	if resp.StatusCode != http.StatusNoContent {
+	if resp.StatusCode == http.StatusNoContent {
+		body = nil // RFC 9110 §15.3.5: a custom Origin may send one; never replay it
+	} else {
 		// FR-STO-11: a stored body has a length even when the origin sent it
 		// chunked. With it a hit is written in one piece instead of flushed
 		// chunks, and a HEAD is answered with the length a GET would have
@@ -117,7 +120,11 @@ func storedHeader(h http.Header, stripSetCookie bool) http.Header {
 	keys.DropHopByHop(out, h["Connection"])
 	// Trailer announces fields that follow a streamed body. A stored body
 	// has none, so the announcement would promise what is never sent.
-	for _, name := range [...]string{"Proxy-Authenticate", "Proxy-Authentication-Info", "Age", "Trailer"} {
+	// Clear-Site-Data, Authentication-Info and Set-Cookie2 speak to the one
+	// client that got the response; replayed, a Clear-Site-Data logs every
+	// visitor out for the TTL (SEC-13 of the v1.2 review).
+	for _, name := range [...]string{"Proxy-Authenticate", "Proxy-Authentication-Info", "Age", "Trailer",
+		"Clear-Site-Data", "Authentication-Info", "Set-Cookie2"} {
 		delete(out, name)
 	}
 	if stripSetCookie {

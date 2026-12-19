@@ -220,9 +220,25 @@ func (e *Engine) experimentResponse(c *keys.Classified, resp *Response) *Respons
 	if !x.DownstreamKeysOnVariant || cookied {
 		cc := foldHeader(h, "Cache-Control")
 		h["Cache-Control"] = []string{privateCacheControl(cc)}
-		foldHeader(h, "Cdn-Cache-Control")
+		dropDownstreamCacheFields(h)
 	}
 	return resp
+}
+
+// dropDownstreamCacheFields removes every field a cache in front of Weir may
+// read instead of Cache-Control (T-36): the RFC 9213 targeted fields
+// (CDN-Cache-Control, Weir-Cache-Control and vendor ones such as
+// Cloudflare-CDN-Cache-Control), Surrogate-Control, X-Accel-Expires (nginx
+// lets it override Cache-Control), and Expires, which a cache that ignores
+// private would still use. Names are compared without
+// case, since an Origin need not canonicalize.
+func dropDownstreamCacheFields(h http.Header) {
+	for k := range h {
+		l := strings.ToLower(k)
+		if strings.HasSuffix(l, "-cache-control") || l == "surrogate-control" || l == "x-accel-expires" || l == "expires" {
+			delete(h, k)
+		}
+	}
 }
 
 // privateCacheControl drops public and s-maxage from Cache-Control lines and

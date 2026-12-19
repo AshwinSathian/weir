@@ -315,6 +315,9 @@ type lookupResult struct {
 	epoch    store.Epoch
 	epochOK  bool
 	fwd      FwdReason // reason to report if the request goes forward
+	// codingSpec: the primary key holds a vary spec that lists
+	// Accept-Encoding (FR-STO-14).
+	codingSpec bool
 }
 
 // lookup reads the primary key and, under a vary spec, the variant key
@@ -330,6 +333,7 @@ func (e *Engine) lookup(ctx context.Context, c *keys.Classified, now time.Time) 
 		// the origin sees (FR-KEY-7, INV-1).
 		c.Forward()
 		lk.ck = keys.VariantKey(c.Primary, rec.VaryNames, c.Forwarded.Header)
+		lk.codingSpec = slices.Contains(rec.VaryNames, "Accept-Encoding")
 		spec := rec
 		if rec, err = e.sg.get(ctx, lk.ck); err != nil || rec.Expires.Before(now) {
 			lk.fwd = FwdVaryMiss
@@ -387,6 +391,12 @@ func (e *Engine) cacheable(ctx context.Context, c *keys.Classified, origin Origi
 		if (st == httpcc.Fresh || st == httpcc.StaleSWR) && !c.ReqCC.OnlyIfCached &&
 			forcesValidation(&c.ReqCC, httpcc.CurrentAge(lk.entry, now), -staleness) {
 			st, lk.fwd = httpcc.NeedsValidation, FwdRequest // RFC 9211 §2.2 fwd=request
+		}
+		// D-R2, RFC 5861 §3: stale is served only while a revalidation runs,
+		// and these requests may not start one (the early-refresh gate, T-8,
+		// T-31), so they validate in the foreground.
+		if st == httpcc.StaleSWR && (c.Authorized || c.ReqCC.NoStore) && !c.ReqCC.OnlyIfCached {
+			st = httpcc.NeedsValidation
 		}
 		switch st {
 		case httpcc.Fresh:
@@ -636,7 +646,15 @@ func (e *Engine) storeResponse(ctx context.Context, c *keys.Classified, res *fet
 		}
 		return nil, false
 	}
+	if sp.lk.codingSpec && len(d.varyNames) < e.cfg.Key.MaxVaryHeaders { // FR-KEY-10 still bounds the names
+		// FR-STO-14: the URI is already stored per coding. A plain answer
+		// without Vary stored under the URL would replace the gzip variant,
+		// and every gzip client would get the plain body (SEC-7 of the v1.2
+		// review); it becomes the variant of its own coding instead.
+		d.varyOnEncoding()
+	}
 	ent := buildEntry(&e.cfg, c, recv, res.body, res.reqTime, res.respTime, d)
+	varyAcceptEncoding(res.resp.Header, &d) // the creator's own response says it too (FR-STO-14)
 	vk := keys.VariantKey(c.Primary, d.varyNames, c.Forwarded.Header)
 	// RFC 9111 §4: a slow fetch never replaces a more recent response that
 	// another fetch stored meanwhile (04 §6.7). The record this request

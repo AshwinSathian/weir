@@ -1,7 +1,7 @@
 # Weir low-level design
 
 Status: v1.0
-Date: 2026-10-22
+Date: 2026-12-19
 Depends on: [01-technical-spec.md](01-technical-spec.md), [02-architecture.md](02-architecture.md), [03-hld.md](03-hld.md)
 
 This document is written for the person (or agent) implementing a milestone. It gives exact type definitions, algorithms, locking rules and pseudo-code. Code may differ in naming of unexported identifiers; exported names, behavior, bounds and locking rules may not change without updating this document in the same commit.
@@ -938,7 +938,7 @@ Owed refreshes (v1.2, FR-LIM-4): a stale-while-revalidate hit calls `owedRefresh
 
 The limiter's `Background` class never queues: `Acquire(ctx, Background, part)` returns `ErrShed` at once when no slot is free outside the reserve. If it fails, `fetch` returns `ErrShed` with `bgDropped` set, the flight publishes that result, and nothing else happens (`EvRefreshDropped`). Foreground requests that joined this flight in the meantime see `bgDropped` and re-enter lookup as a direct foreground fetch (they may queue), rather than being shed by a rule meant only for background work.
 
-`maybeEarlyRefresh` draws `u := 1 - e.rnd()` (so `u` is in (0, 1]) and calls `backgroundRefresh` when `-float64(Δ) * beta * math.Log(u) >= float64(remaining)`. It returns first when `NoEarlyRefresh` is set, when the entry's (jittered) lifetime is below `JitterMinLifetime`, and for the requests that never lead a flight in `cacheable`: one carrying `Authorization` or `no-store`. Their forwarded request would put one client's credentials, or a request that refused storage, behind a refresh of a shared entry (T-8, T-31). A `StaleSWR` hit from such a request is served the same way but starts no refresh either; the next request in the window does.
+`maybeEarlyRefresh` draws `u := 1 - e.rnd()` (so `u` is in (0, 1]) and calls `backgroundRefresh` when `-float64(Δ) * beta * math.Log(u) >= float64(remaining)`. It returns first when `NoEarlyRefresh` is set, when the entry's (jittered) lifetime is below `JitterMinLifetime`, and for the requests that never lead a flight in `cacheable`: one carrying `Authorization` or `no-store`. Their forwarded request would put one client's credentials, or a request that refused storage, behind a refresh of a shared entry (T-8, T-31). A `StaleSWR` entry found by such a request is turned into `NeedsValidation` in `cacheable` (decision D-R2) and validated in the foreground, unless the request carries `only-if-cached`, which is served the stale entry without a refresh.
 
 ### 6.8a Warm
 

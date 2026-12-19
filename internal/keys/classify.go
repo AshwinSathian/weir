@@ -64,11 +64,12 @@ type Classified struct {
 	Variants   []Dim // experiment dimensions the key and the forwarded header carry (T-35)
 	Decision   any   // what Config.Assign returned alongside Variants; opaque to this package
 	ClientCond ClientConditionals
-	RangeValue string // the Range value a hit may slice (FR-RNG-1); "" when absent or repeated
-	HasIfRange bool   // request carried If-Range
-	IfRange    string // its value; "" when repeated, which never applies
-	expHeader  string // Config.ExpHeader, for pass
-	expCookie  string // Config.ExpCookie, for pass
+	RangeValue string   // the Range value a hit may slice (FR-RNG-1); "" when absent or repeated
+	HasIfRange bool     // request carried If-Range
+	IfRange    string   // its value; "" when repeated, which never applies
+	expHeader  string   // Config.ExpHeader, for pass
+	expCookie  string   // Config.ExpCookie, for pass
+	allow      []string // Config.Allow, for pass
 	// fwdPending: Forwarded.Header and Unkeyed are not built yet; Forward
 	// builds them (ClassifyDeferred). cfg is the Config to build them with.
 	fwdPending bool
@@ -190,6 +191,7 @@ func classify(r *Request, c *Config, deferForward bool) (Classified, error) {
 		Authorized: len(h["Authorization"]) > 0,
 		expHeader:  c.ExpHeader,
 		expCookie:  c.ExpCookie,
+		allow:      c.Allow,
 		Origin:     origin,
 		TagPath:    path,
 		TagQuery:   query,
@@ -330,6 +332,7 @@ func pass(out Classified, r *Request, host string) Classified {
 		h = http.Header{}
 	}
 	DropHopByHop(h, r.Header["Connection"])
+	dropProxyCredentials(h, out.allow)
 	deleteVariantHeader(h, out.expHeader) // T-35: a client cannot pick a variant on any path
 	if out.expCookie != "" {
 		stripCookie(h, out.expCookie) // the visitor id is for Weir, not the origin

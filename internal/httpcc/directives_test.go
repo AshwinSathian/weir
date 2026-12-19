@@ -224,6 +224,13 @@ func TestParseResponseTargeted(t *testing.T) {
 			ResponseDirectives{MaxAge: set(maxDelta), Targeted: true}},
 		{"restrictions survive a decimal max-age", http.Header{"Cache-Control": {"max-age=100"}, "Cdn-Cache-Control": {"no-store, max-age=1.5"}},
 			ResponseDirectives{MaxAge: set(100), NoStore: true}},
+		// T-34, RFC-7 of the v1.2 review: must-understand lifts only the
+		// no-store of the field it came with, never one an ignored field kept.
+		{"must-understand does not lift an ignored field's no-store", http.Header{"Cache-Control": {"must-understand, max-age=60"}, "Cdn-Cache-Control": {"no-store, max-age=1.5"}},
+			ResponseDirectives{MaxAge: set(60), NoStore: true}},
+		{"must-understand in two fields does not lift an ignored field's no-store",
+			http.Header{"Cache-Control": {"must-understand"}, "Weir-Cache-Control": {"must-understand, max-age=60"}, "Cdn-Cache-Control": {"no-store, max-age=1.5"}},
+			ResponseDirectives{MaxAge: set(60), NoStore: true, Targeted: true}},
 		{"restrictions survive an unparsable field", http.Header{"Cache-Control": {"max-age=100"}, "Cdn-Cache-Control": {"private, max-age=(1"}},
 			ResponseDirectives{MaxAge: set(100), Private: true}},
 		{"empty field is ignored", http.Header{"Cache-Control": {"max-age=3"}, "Cdn-Cache-Control": {""}},

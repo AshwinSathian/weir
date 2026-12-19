@@ -286,10 +286,12 @@ func TestSWRServesAndRefreshesOnce(t *testing.T) {
 	})
 }
 
-// FR-STL-1, FR-SRV-5, FR-SRV-6, T-7, T-8, T-31, FR-SRV-8: an Authorization or no-store request gets
-// the stale entry but starts no refresh; a client no-cache honored under
-// HonorRevalidation validates in the foreground instead. Only-if-cached
-// and Range requests are answered from the stale entry.
+// FR-STL-1, FR-SRV-5, FR-SRV-6, T-7, T-8, T-31, FR-SRV-8, D-R2: an
+// Authorization or no-store request may not start a background refresh, so
+// it validates in the foreground (RFC 5861 §3 serves stale only while a
+// revalidation runs); a client no-cache honored under HonorRevalidation does
+// the same. Only-if-cached and Range requests are answered from the stale
+// entry.
 func TestSWRGates(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -298,8 +300,8 @@ func TestSWRGates(t *testing.T) {
 		body  string
 		calls int
 	}{
-		{name: "authorization request serves stale without refresh", hdr: []string{"Authorization", "Bearer x"}, body: "a", calls: 1},
-		{name: "no-store request serves stale without refresh", hdr: []string{"Cache-Control", "no-store"}, body: "a", calls: 1},
+		{name: "authorization request validates in the foreground", hdr: []string{"Authorization", "Bearer x"}, body: "b", calls: 2},
+		{name: "no-store request validates in the foreground", hdr: []string{"Cache-Control", "no-store"}, body: "b", calls: 2},
 		{name: "honored no-cache fetches in the foreground", hdr: []string{"Cache-Control", "no-cache"}, honor: true, body: "b", calls: 2},
 		{name: "only-if-cached serves stale and refreshes", hdr: []string{"Cache-Control", "only-if-cached"}, body: "a", calls: 2},
 		{name: "range request serves the stale entry and refreshes without range", hdr: []string{"Range", "bytes=0-0"}, body: "a", calls: 2},

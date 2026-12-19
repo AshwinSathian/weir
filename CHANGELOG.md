@@ -42,6 +42,18 @@ Format: one section per release, newest first. Changes land under "Unreleased" i
 - New `docs/troubleshooting.md`, with capacity planning from measured memory per entry.
 - `SECURITY.md`: assessment, fix and embargo targets, advisories and CVEs, supported Go versions. `CONTRIBUTING.md` stands alone for human contributors.
 - The OpenTelemetry module (FR-OBS-4) is marked as not built.
+### Changed behavior
+
+- Stale-while-revalidate: a request with `Authorization` or a request `no-store`, which may not start the background refresh, validates in the foreground instead of being served the stale entry. Before, traffic that always carried `Authorization` kept an entry stale for its whole window with no refresh at all. With `only-if-cached` it is still served stale.
+- A request whose `no-cache` is honored (`Client.HonorRevalidation`) is never answered from the entry when its validation fails, even inside a stale-if-error window (RFC 9111 §5.2.1.4).
+- A response whose freshness is unusable (conflicting or invalid `max-age`, `s-maxage`, `stale-while-revalidate` or `stale-if-error`) is never served stale, by its own windows or the operator defaults.
+- A 304 no longer replaces the stored `ETag` (a weak form of a strong tag disabled `If-Range` and resumed fetches), `Content-Range` or the digest fields.
+- `must-understand` in `Cache-Control` no longer lifts a `no-store` that an ignored (invalid) `CDN-Cache-Control` or `Weir-Cache-Control` carried.
+- `Range: bytes=-N` on an empty stored body gets the empty 200, not 416.
+- A body a custom `Origin` sends with a 204 is not stored.
+- Header hygiene: `Proxy-Authenticate` and `Trailer` are hop-by-hop and never forwarded. `Proxy-Authorization` no longer reaches the origin on pass-through requests or under `ForwardAll` unless `Forward.Allow` names it. Stored responses drop `Clear-Site-Data`, `Authentication-Info` and `Set-Cookie2`; the client that got the response still sees them.
+- Experiments: the downstream rewrite of matched responses also removes `Surrogate-Control`, `X-Accel-Expires`, `Expires` and every `*-Cache-Control` targeted field (`Cloudflare-CDN-Cache-Control`, `Weir-Cache-Control`), where it removed only `CDN-Cache-Control`.
+- Content codings: once a URI is stored per coding, a plain response without `Vary` (the answer to an `identity` request) is stored as the identity variant instead of replacing the gzip one. Before, one such request made every later gzip client get the plain body until the entry expired. Responses Weir stores per coding now carry `Vary: Accept-Encoding` even when the origin sent none.
 
 ## v1.2.0 (2026-10-22)
 

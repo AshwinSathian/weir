@@ -297,6 +297,7 @@ func TestEntryHeadersClipped(t *testing.T) {
 		{"Cache-Control", "max-age=60"}, {"Content-Type", "text/plain"}, {"X-Multi", "a"}, {"X-Multi", "b"},
 		{"Connection", "X-Hop"}, {"X-Hop", "1"}, {"Keep-Alive", "timeout=5"}, {"Transfer-Encoding", "chunked"},
 		{"Proxy-Authenticate", "Basic"}, {"Proxy-Authentication-Info", "x"}, {"Age", "10"},
+		{"Clear-Site-Data", `"cookies"`}, {"Authentication-Info", "nextnonce=x"}, {"Set-Cookie2", "a=1"},
 	} {
 		h.Add(kv[0], kv[1])
 	}
@@ -314,7 +315,11 @@ func TestEntryHeadersClipped(t *testing.T) {
 			t.Errorf("%s: len %d cap %d", name, len(vals), cap(vals))
 		}
 	}
-	for _, name := range []string{"Connection", "X-Hop", "Keep-Alive", "Transfer-Encoding", "Proxy-Authenticate", "Proxy-Authentication-Info", "Age"} {
+	// SEC-13 of the v1.2 review: fields meant for the one client that got
+	// the response are never replayed to the others (Clear-Site-Data would
+	// log every visitor out for the TTL).
+	for _, name := range []string{"Connection", "X-Hop", "Keep-Alive", "Transfer-Encoding", "Proxy-Authenticate", "Proxy-Authentication-Info", "Age",
+		"Clear-Site-Data", "Authentication-Info", "Set-Cookie2"} {
 		if _, ok := e.Header[name]; ok {
 			t.Errorf("stored header keeps %s", name)
 		}

@@ -47,8 +47,13 @@ func ParseRange(h string, size int64) (start, end int64, kind RangeKind) {
 		if !ok {
 			return 0, 0, RangeNone
 		}
-		if n == 0 || size == 0 {
+		switch {
+		case n == 0:
 			return 0, 0, RangeUnsatisfiable
+		case size == 0:
+			// RFC 9110 §14.1.2: satisfiable, but no byte range exists; the
+			// full (empty) response answers it, as net/http does.
+			return 0, 0, RangeNone
 		}
 		return max(size-n, 0), size - 1, RangeOK
 	}
