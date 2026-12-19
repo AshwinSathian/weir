@@ -18,7 +18,7 @@ Next release: v1.3.0, by the owner's decision of 2026-10-23 (no v1.2.1). Scope: 
 Release
 - Release from a separate worktree (docs/release.md). Never ask the module proxy for a version before its tag is pushed, and keep `set -o pipefail` around `release-pin.sh`.
 - `make release-check` fails on `main` by design: the sub-modules require `weir v0.0.0` with `replace` there, and the pinned `go.mod` files live only on a release branch.
-- Toolchain: Go 1.27.3 or later (`GOTOOLCHAIN=go1.27.3`) for `make vuln` and releases; 1.26.10 or later on Go 1.26.
+- Toolchain: Go 1.27.5 or later (`GOTOOLCHAIN=go1.27.5`) for `make vuln` and releases; 1.26.12 or later on Go 1.26.
 - Before the tag: `make load` and `benchstat` on an idle machine, `make cache-tests`, the `release-gate` workflow on the release candidate commit. Run load and benchmarks in the foreground (a background process runs at a fraction of its speed on macOS).
 
 Testing
