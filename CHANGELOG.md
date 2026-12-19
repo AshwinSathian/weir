@@ -4,6 +4,18 @@ Format: one section per release, newest first. Changes land under "Unreleased" i
 
 ## Unreleased
 
+### Added
+
+- `weirhttp.AdminHandler`: purge, stats and incident mode over HTTP for library users, with the Caddy adapter's JSON shapes. It refuses requests from browser pages and non-JSON bodies; mount it on a private listener.
+- `observe/prom/alerts.yml` (Prometheus alert rules) and `observe/prom/dashboard.json` (a Grafana dashboard) over the existing metrics; runbook §3.
+
+### Documentation
+
+- README: the performance table shows the `v1.2.0` release run; the quickstart sets a `Logger`, without which every warning is discarded; the purge, flood and Caddy latency results that go against Weir are stated; the Varnish row no longer claims a cross-key concurrency budget as a difference.
+- New `docs/troubleshooting.md`, with capacity planning from measured memory per entry.
+- `SECURITY.md`: assessment, fix and embargo targets, advisories and CVEs, supported Go versions. `CONTRIBUTING.md` stands alone for human contributors.
+- The OpenTelemetry module (FR-OBS-4) is marked as not built.
+
 ## v1.2.0 (2026-10-22)
 
 Over-size responses shared among waiting clients, coalescing across nodes and a local tier for the Valkey store, Go 1.26 support, and fixes for the scenarios the second comparison round showed Weir losing. Four defaults change; each entry under "Changed behavior" gives the way back.

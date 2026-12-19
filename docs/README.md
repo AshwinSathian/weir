@@ -1,6 +1,6 @@
 # Weir design documents
 
-Updated: 2026-10-12
+Updated: 2026-12-19
 
 Pick the section that matches why you are here. The website at [weir.ashwinsathian.com](https://weir.ashwinsathian.com) is the front door for users; the documents below are the source it is built from.
 
@@ -16,6 +16,7 @@ Pick the section that matches why you are here. The website at [weir.ashwinsathi
 ## Operate Weir
 
 - [runbook](runbook.md): deployment checklist, signals, alerts, incidents, Caddy on one node and on several.
+- [troubleshooting](troubleshooting.md): symptoms with their usual causes, and capacity planning with measured memory per entry.
 - [benchmarks](benchmarks.md): what it costs, with the machine and the command.
 - [cache-tests-expected-failures](cache-tests-expected-failures.md): where Weir differs from the conformance suite, and why.
 - [SECURITY.md](../SECURITY.md) and [06 §5](06-threat-model.md): how to report a vulnerability, and the residual risks.

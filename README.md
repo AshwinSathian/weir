@@ -15,6 +15,7 @@ package main
 
 import (
 	"log"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"time"
@@ -25,7 +26,9 @@ import (
 
 func main() {
 	target, _ := url.Parse("http://localhost:9000") // scheme and host; a path is ignored
-	e, err := weir.New(weir.Config{})               // the zero Config is valid
+	// The zero Config is valid, but its nil Logger discards every warning
+	// Weir gives about risky settings and dropped cookies.
+	e, err := weir.New(weir.Config{Logger: slog.Default()})
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -57,14 +60,14 @@ The first request went to the origin and was stored. The second, 13 seconds late
 - Jitter and early refresh. Each lifetime is shortened by up to 10%, and a hot entry is refreshed in the background shortly before it expires. [Freshness and staleness](https://weir.ashwinsathian.com/docs/concepts/freshness-and-staleness/)
 - An origin budget. Every fetch holds a slot from a limiter (64 by default) with a per-path share, so 10,000 keys expiring at once reach the origin 64 at a time. [Origin protection](https://weir.ashwinsathian.com/docs/concepts/origin-protection/)
 - Stale serving and a breaker. Stale-while-revalidate, stale-if-error and a circuit breaker turn an origin outage into stale content or a fast 503. Same page.
-- Purges that do not stampede. A soft purge marks entries stale and lets them revalidate through the limiter; a hard purge removes them. By URL, by RFC 9875 group, or everything. [Purging](https://weir.ashwinsathian.com/docs/concepts/purging/)
+- Purges that do not stampede. A soft purge marks entries stale and lets them revalidate through the limiter, so the origin sees at most 64 refetches at once; a hard purge removes them. By URL, by RFC 9875 group, or everything. Revalidation is not instant: in the third comparison round 88 of 1,000 URLs still served the purged copy 4 s after a soft purge. [Purging](https://weir.ashwinsathian.com/docs/concepts/purging/)
 - A cache key that is a security boundary. On a cacheable request the origin receives only keyed, allowed and protocol headers. [The cache key](https://weir.ashwinsathian.com/docs/concepts/cache-key/)
 - Large objects fetched once. Clients waiting for the same object over the size limit read one origin download together, and a slow client cannot hold the others. [Coalescing](https://weir.ashwinsathian.com/docs/concepts/coalescing/)
 - Several nodes, one fetch. With the Valkey store, nodes can fetch a missing key once among them and keep an in-process copy in front of the server. [Stores](https://weir.ashwinsathian.com/docs/concepts/stores/)
 
 ## What Weir is not
 
-A CDN, a WAF, a per-client rate limiter, a private (browser) cache, or a cache for application data. It does not store 206 responses (it answers single ranges from complete objects), has no prefix purge, and the memory store does not share a cache between nodes: several nodes need the Valkey store. It bounds origin load, so put a rate limiter in front of it for floods of distinct paths.
+A CDN, a WAF, a rate limiter, a private (browser) cache, or a cache for application data. `Limiter.MaxPerClient` caps how many of one client's requests may wait on the origin at once; it does not limit how many requests a client sends, and hits are not counted. It does not store 206 responses (it answers single ranges from complete objects), has no prefix purge, and the memory store does not share a cache between nodes: several nodes need the Valkey store. It bounds origin load, not client traffic: under a flood of distinct query strings on one path it refuses that path's clients while the origin still has room (8,260 of 11,000 clients failed in the third comparison round's `busting-flood`, more than the no-cache control). Put a rate limiter in front of it for floods.
 
 ## Install
 
@@ -77,11 +80,11 @@ xcaddy build --with github.com/AshwinSathian/weir@v1.2.0 --with github.com/Ashwi
 
 The four modules are tagged together and share a version number, so use the same one for all of them. The Caddy module has the import path `github.com/AshwinSathian/weir/caddy` and the Go package name `weircaddy`; it is tested only against the root module at its own version, which is why xcaddy gets both pinned.
 
-The minimum is Go 1.26.0, and CI tests Go 1.26 and 1.27, the two supported releases. Deploy with Go 1.27.3 or 1.26.10 or later: earlier patches carry standard library vulnerabilities (HTTP/2, `net/textproto`, `crypto/tls`, `crypto/x509`) that `govulncheck` reports against the paths `weirhttp` uses. The root module builds for every target Go supports, `js/wasm` and `wasip1/wasm` included.
+The minimum is Go 1.26.0, and CI tests Go 1.26 and 1.27, the two supported releases. Deploy with Go 1.27.5 or 1.26.12 or later: earlier patches carry standard library vulnerabilities (`net/http`, HTTP/2, `encoding/json`) that `govulncheck` reports against the paths `weirhttp` uses. The root module builds for every target Go supports, `js/wasm` and `wasip1/wasm` included.
 
 ## Two things to know before production
 
-Strict forwarding. If your origin reads `Accept-Language`, a device header or a cookie to build a page, it will not see it until you say so. Key it (`Key.Headers`, `Key.Cookies`: one entry per value), allow it (`Forward.Allow`: the origin sees it, the key does not, so only for a header that cannot change the response), or lose it. For the first five minutes Weir counts the cookie names it dropped and logs the common ones once.
+Strict forwarding. If your origin reads `Accept-Language`, a device header or a cookie to build a page, it will not see it until you say so. Key it (`Key.Headers`, `Key.Cookies`: one entry per value), allow it (`Forward.Allow`: the origin sees it, the key does not, so only for a header that cannot change the response), or lose it. For the first five minutes Weir counts the cookie names it dropped and logs the common ones once, to `Config.Logger`. A nil `Logger` discards that report and every other warning, so set one.
 
 Settings that take a protection back. `Forward.Mode: weir.ForwardAll` returns every header to the origin unkeyed. `Storable.StripSetCookie` stores responses that set cookies. `Freshness.DefaultStaleIfError` serves stale content the origin never allowed. Each is right for some site, and each returns a risk the defaults remove. The [tuning page](https://weir.ashwinsathian.com/docs/tuning/) lists all of them with what you give up.
 
@@ -89,9 +92,9 @@ Set `GOMEMLIMIT` (the memory store takes 40% of it) and read the [production gui
 
 ## Status and stability
 
-Everything planned for v1 is implemented: the engine, single-range responses, targeted cache-control (RFC 9213), snapshots across restarts, the Caddy module, the Valkey store and experiment-aware keys. A pointer-light memory layout is deferred until a deployment exceeds the GC budget at 1M entries.
+Implemented: the engine, single-range responses, targeted cache-control (RFC 9213), snapshots across restarts, the Caddy module, the Valkey store and experiment-aware keys. Not implemented: the OpenTelemetry module the specification describes (FR-OBS-4); metrics come from `observe/prom` and the `Observer` interface. A pointer-light memory layout is deferred until a deployment exceeds the GC budget at 1M entries.
 
-From `v1.0.0` the exported Go API of the root module, `store`, `store/memory`, `store/storetest`, `weirhttp` and `observe/prom` follows semantic versioning. So do the metric families and labels, the `Cache-Status` parameter names, the Caddyfile directives and the Caddy JSON field names. Free-text values (`detail` and `fwd` strings, `Event.Reason`) and event kinds may gain values in a minor release, so match on them with a default case. Construct structs with field names: fields can be added in a minor release. Defaults that decide what is shared and how safely (strict forwarding, `Vary` handling, which responses are stored, how long stale content may be served) change only in a major release. Tuning defaults (limits, timeouts, breaker timing) may change in a minor release; the changelog lists each such change with the way back.
+From `v1.0.0` the exported Go API of the root module, `store`, `store/memory`, `store/storetest`, `weirhttp` and `observe/prom` follows semantic versioning. So do the metric families and labels, the `Cache-Status` parameter names, the Caddyfile directives and the Caddy JSON field names. Free-text values (`detail` and `fwd` strings, `Event.Reason`) and event kinds may gain values in a minor release, so match on them with a default case. Construct structs with field names: fields can be added in a minor release. Defaults that decide what is shared and how safely (strict forwarding, `Vary` handling, which responses are stored, how long stale content may be served) change only in a major release. Tuning defaults (limits, timeouts, breaker timing) may change in a minor release; `v1.2.0` changed four, and the changelog lists each such change under "Changed behavior" with the way back. Security fixes ship in a new patch of the latest minor only ([SECURITY.md](SECURITY.md)), so taking a fix may also bring that minor's tuning changes: read its "Changed behavior" list before upgrading.
 
 ## Security
 
@@ -103,10 +106,12 @@ Measured on an Apple M4 Pro (12 cores), in-process, with no network or TLS. Othe
 
 | What | Result | Command |
 |---|---|---|
-| One cached hit (`BenchmarkServeHitSmall`, Go 1.27.1) | 669 ns, 8 allocations (`v1.0.1` in the same run: 964 ns, 12) | `make bench` |
-| Hits from 12 goroutines (`BenchmarkServeHitParallel`) | 225 ns per hit (`v1.0.1`: 1,005 ns) | `make bench` |
-| 10,000 keys expiring together, limit 32 (Go 1.27.1) | origin peak in flight 32, 0 client errors | `make load` |
-| Origin brownout (Go 1.27.1) | every request 2xx, 54,155 served stale | `make load` |
+| One cached hit (`BenchmarkServeHitSmall`, `v1.2.0`, Go 1.27.3) | 615 ns, 608 B, 8 allocations (`v1.1.0` in the same run: 636.8 ns) | `make bench` |
+| Hits from 12 goroutines (`BenchmarkServeHitParallel/missrate-on`) | 195 ns per hit | `make bench` |
+| 10,000 keys expiring together, limit 32 | origin peak in flight 32, 0 client errors | `make load` |
+| Origin brownout | every request 2xx, 55,834 served stale | `make load` |
+
+The hit benchmark is one response header and no `Vary`; a response with `Vary: Accept-Encoding` takes 12 allocations (`BenchmarkServeHitVary`, 1.11 µs). These are in-process numbers. No latency through Caddy or a socket is published: every timing run of the third comparison round failed the drift gate of the comparison specification. In those unpublished runs `caddy-weir`'s p99 at its top 64 KiB rate was 84 times the no-cache control's, and `weirproxy`'s 13 times. The control served 1 KiB bodies at a lower rate, so the ratio overstates the gap, but the gap is real and is the first item for `v1.3.0`.
 
 Method, raw output and what these do not show: [benchmarks](https://weir.ashwinsathian.com/benchmarks/).
 
@@ -114,7 +119,7 @@ Method, raw output and what these do not show: [benchmarks](https://weir.ashwins
 
 | | Choose it when | Choose Weir when |
 |---|---|---|
-| Varnish | you want a standalone cache with VCL and years of production use | the cache lives inside a Go server or Caddy and you want a concurrency budget across keys |
+| Varnish | you want a standalone cache with VCL and years of production use | the cache lives inside a Go server or Caddy, configured with a struct, with unkeyed request input hidden from the origin by default |
 | nginx `proxy_cache` | nginx is already your proxy and `proxy_cache_lock` covers your herds | you need jitter, a breaker and strict forwarding |
 | Souin, Caddy cache-handler | you need its storage backends or surrogate keys today | key hardening and origin protection matter more than backend choice |
 | `x/sync/singleflight`, sturdyc | you are deduplicating function calls, not HTTP responses | you need HTTP semantics: `Vary`, validation, `Cache-Control` |
@@ -124,7 +129,7 @@ Details and sources: [compare](https://weir.ashwinsathian.com/compare/).
 
 ## Documentation
 
-The site has the [quickstart](https://weir.ashwinsathian.com/docs/quickstart/), concept pages, guides for `net/http` and Caddy, and the [configuration reference](https://weir.ashwinsathian.com/docs/reference/config/). In this repository: the [runbook](docs/runbook.md) for operators, the [design documents](docs/README.md), the [changelog](CHANGELOG.md), and [CONTRIBUTING.md](CONTRIBUTING.md).
+The site has the [quickstart](https://weir.ashwinsathian.com/docs/quickstart/), concept pages, guides for `net/http` and Caddy, and the [configuration reference](https://weir.ashwinsathian.com/docs/reference/config/). In this repository: the [runbook](docs/runbook.md) and [troubleshooting](docs/troubleshooting.md) for operators, the [design documents](docs/README.md), the [changelog](CHANGELOG.md), and [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

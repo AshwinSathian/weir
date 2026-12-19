@@ -1,7 +1,7 @@
 # Weir technical specification
 
 Status: v1.0, implemented through Phase 3 (first approved for Phase 0 and Phase 1; later phases added in §13, §14 and docs 08 and 10)
-Date: 2026-10-23
+Date: 2026-12-19
 Owner: Ashwin Sathian
 Module: `github.com/AshwinSathian/weir`
 Supersedes: the interface sketch in [00-design-doc.md §7.2](00-design-doc.md)
@@ -388,7 +388,7 @@ A response is stored only if all of the following hold. Each failed check increm
 - FR-OBS-1. `Config.Observer`, if set, receives one `Event` per request outcome and one per notable internal event (fetch start and end, coalesce join, shed, stale served, breaker transition, store error, key rejection, not stored, vary overflow, eviction batch, purge, miss-rate anomaly). The full catalog is in [04-lld.md §9](04-lld.md).
 - FR-OBS-2. Observers are called synchronously, from many goroutines at once (request goroutines and flight goroutines), and MUST be safe for concurrent use and MUST NOT block. Weir does not recover observer panics.
 - FR-OBS-3. `Config.Logger` (`*slog.Logger`, default discard) receives state transitions and warnings only, never one line per request.
-- FR-OBS-4. Prometheus and OpenTelemetry exporters are separate modules that implement `Observer`.
+- FR-OBS-4. Prometheus and OpenTelemetry exporters are separate modules that implement `Observer`. Status: the Prometheus module (`observe/prom`) exists; the OpenTelemetry module does not, and no release has shipped one. Until it does, an OpenTelemetry user writes an `Observer` or scrapes the Prometheus metrics.
 
 ### 5.19 Lifecycle
 
