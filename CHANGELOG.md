@@ -11,9 +11,6 @@ Format: one section per release, newest first. Changes land under "Unreleased" i
 - `caddy`: GO-2026-6810 to 6813 in `go-jose/v3` stay reachable through Caddy's PKI app (`smallstep/certificates`); no fixed release exists. `make vuln` lists them in `scripts/vuln-allow.txt` until 2027-03-31.
 - Build with Go 1.27.5 or 1.26.12 or later: earlier patches carry five reachable standard library findings (GO-2026-6859, 7038, 7049, 7051, 7052).
 
-### Tooling
-
-- `make vuln` scans every module and reports all of them before failing, where it stopped at the first.
 ### Changed behavior
 
 - A streamed response whose origin breaks after the status line was sent now resets the client's connection (`http.ErrAbortHandler`) in `weirhttp.Middleware`, `weirhttp.Handler` and the Caddy handler, as `httputil.ReverseProxy` and Caddy's `reverse_proxy` do. Before, the client got a clean end and a cut-off body a browser or downstream cache would keep. New helper `weirhttp.AbortIfLive` for callers that write with `WriteResponse` themselves.
@@ -25,24 +22,6 @@ Format: one section per release, newest first. Changes land under "Unreleased" i
 - Caddy: requests passed through keep the client's TLS state behind `weir` (`{http.request.tls.*}`, client certificates); cacheable fetches get the empty state as before. A failure of `next` is logged at warning level with its cause; it was debug.
 - The default `TransportOrigin` transport keeps up to 64 idle connections per host (was 2), so concurrent misses reuse connections.
 - Upgrades: only `Upgrade: websocket` (with `Connection: upgrade`) and `CONNECT` go around the engine. Any other `Upgrade` value is ignored and the request is served, cached and limited like a plain one; before, a client could add `Upgrade: anything` to skip the cache, the limiter and the breaker.
-### Tooling
-
-- The test that keeps `Origin.Fetch` in one place type-checks the package, so a method value, a type assertion to `OriginFunc` or an alias of `safeFetch` no longer slips past it. The standard-library-only check covers darwin, windows, 386 and wasm and every custom build tag. `scripts/trace.sh` counts a citation only inside a `Test` or `Fuzz` function and its doc comment, and now traces threat IDs.
-- CI: a `portability` job (darwin, windows and 386, the tagged files, a 90% coverage floor), cancelled runs on a new push, job timeouts. Nightly keeps its fuzz corpus between runs and opens an issue when it fails. `release-gate` repeats the sub-modules' race tests too.
-- `scripts/cache-tests.sh` fails on a test that now passes as well as on one that now fails (record it with `UPDATE=1`), reports a test that changed only once as flaky, refuses a suite ref the baseline was not made with, installs the suite's packages from a committed lockfile and picks free ports. The Caddy end-to-end tests pick free ports too.
-- Lint covers the `integration` and `load` tagged files and refuses unused `//nolint` directives.
-### Added
-
-- `weirhttp.AdminHandler`: purge, stats and incident mode over HTTP for library users, with the Caddy adapter's JSON shapes. It refuses requests from browser pages and non-JSON bodies; mount it on a private listener.
-- `observe/prom/alerts.yml` (Prometheus alert rules) and `observe/prom/dashboard.json` (a Grafana dashboard) over the existing metrics; runbook §3.
-
-### Documentation
-
-- README: the performance table shows the `v1.2.0` release run; the quickstart sets a `Logger`, without which every warning is discarded; the purge, flood and Caddy latency results that go against Weir are stated; the Varnish row no longer claims a cross-key concurrency budget as a difference.
-- New `docs/troubleshooting.md`, with capacity planning from measured memory per entry.
-- `SECURITY.md`: assessment, fix and embargo targets, advisories and CVEs, supported Go versions. `CONTRIBUTING.md` stands alone for human contributors.
-- The OpenTelemetry module (FR-OBS-4) is marked as not built.
-### Changed behavior
 
 - Stale-while-revalidate: a request with `Authorization` or a request `no-store`, which may not start the background refresh, validates in the foreground instead of being served the stale entry. Before, traffic that always carried `Authorization` kept an entry stale for its whole window with no refresh at all. With `only-if-cached` it is still served stale.
 - A request whose `no-cache` is honored (`Client.HonorRevalidation`) is never answered from the entry when its validation fails, even inside a stale-if-error window (RFC 9111 §5.2.1.4).
@@ -54,15 +33,6 @@ Format: one section per release, newest first. Changes land under "Unreleased" i
 - Header hygiene: `Proxy-Authenticate` and `Trailer` are hop-by-hop and never forwarded. `Proxy-Authorization` no longer reaches the origin on pass-through requests or under `ForwardAll` unless `Forward.Allow` names it. Stored responses drop `Clear-Site-Data`, `Authentication-Info` and `Set-Cookie2`; the client that got the response still sees them.
 - Experiments: the downstream rewrite of matched responses also removes `Surrogate-Control`, `X-Accel-Expires`, `Expires` and every `*-Cache-Control` targeted field (`Cloudflare-CDN-Cache-Control`, `Weir-Cache-Control`), where it removed only `CDN-Cache-Control`.
 - Content codings: once a URI is stored per coding, a plain response without `Vary` (the answer to an `identity` request) is stored as the identity variant instead of replacing the gzip one. Before, one such request made every later gzip client get the plain body until the entry expired. Responses Weir stores per coding now carry `Vary: Accept-Encoding` even when the origin sent none.
-### Fixed
-
-- Hit-for-miss: behind a marker, a response whose headers already refuse storage (`private`, `no-store`, `Set-Cookie`) was read whole before the client got a byte, on every request. It now streams from its headers on; one whose headers allow storage is still read and stored.
-- Store breaker: any success reset the failure count, so a store failing most calls but not all never opened the breaker and every request paid `Timeouts.Store`; and when an open period ended every concurrent call went to the store at once. A failure now adds 2 to a score and a success takes 1, opening at 10 (5 failures in a row, as before, or more than a third of calls failing), and one probe call, detached from its caller's cancellation, tests the store after each open period.
-- Purge: a request whose fetch was in flight when a hard purge landed could still be answered with the purged body under stale-if-error, a coalescing timeout, shedding or an open breaker, because the fallback judged the epoch its lookup had read. The fallback now reads the epoch again.
-- Eager purge: the scrub ran under `Timeouts.Store` (50 ms by default) whatever deadline the caller passed, so `Purge{Hard, Eager}` against a Valkey store with more than a few thousand keys returned `ErrUnavailable` with a partial count. It now runs under the caller's context.
-- Invalidation: an epoch write that failed (a remote store timing out once, or its breaker open) was dropped, so the copy from before a successful `POST` stayed fresh until its TTL on every node. The engine now applies the failed epoch to its own lookups at once and retries it once a second until the store takes it. At most 1 024 are kept for the store; past that, this node treats everything older as purged in the same mode (soft or invalid) and other nodes miss the overflowed invalidations.
-- Coalescing: followers of a flight whose origin answered 500, 502, 503 or 504 received the leader's `Set-Cookie`, hop-by-hop fields and body, so one client's session could reach every client that joined it. Followers now get the status and the fields a shared cache could store, and no body when the response is `private` or `no-store`.
-### Changed behavior
 
 - `New` refuses more configurations with `ErrInvalidConfig`. Ceilings on fields that size a structure or a per-request scan: `Key.MaxVaryHeaders` 64, `Key.MaxVariants` 256, `Limiter.MaxConcurrent`, `Limiter.AdaptiveMax` and `Limiter.MaxQueue` 65536, `MissRate.TopK` 4096, `Negative.TTL` one hour, `Limits.MaxPathBytes` and `Limits.MaxQueryBytes` 1 MiB, `Limits.MaxQueryParams` and `Limits.MaxKeyedHeaderBytes` 65536, `Limits.MaxGroups` 1024, `Limits.MaxGroupBytes` 4096; `Breaker.HalfOpenProbes` may not exceed `Limiter.MaxConcurrent`. `MissRate.TopK: math.MaxInt32` used to kill the process at `New`.
 - `New` refuses settings that can never take effect: an entry of `Storable.StreamTypes` that is not `type/subtype` (an empty entry stopped storage of every response without a `Content-Type`), a cookie in both `Key.Cookies` and `Bypass.Cookies`, a name in both `Key.QueryKeep` and `Key.QueryDrop`, an empty name in either, and `*` in `Key.AcceptEncoding`.
@@ -76,30 +46,10 @@ Format: one section per release, newest first. Changes land under "Unreleased" i
 
 - A buffered miss carries `Content-Length` (the length of the body read), so `weirhttp` writes it in one piece instead of flushing 32 KiB chunks of a body that has already arrived.
 
-### Added
-
-- `Engine.Mode()` returns the incident mode in effect and when it reverts.
-
-### Performance
-
-- `weirhttp`: a hit through `Handler` or `Middleware` with eight origin header fields and a 64 KiB body went from 21 allocations and 2,480 B to 14 and 1,544 B (`BenchmarkHandlerHit`, new). `WriteResponse` copies the header into `w.Header()` without cloning it first, and `Middleware` registers its client-gone hook only for a body that still streams from the origin.
-### Added
-
-- `store/memory`: `Store.SnapshotLoad()` reports what `New` did with the snapshot file (records loaded, skipped, expired, dropped, and whether the load failed closed).
-
-### Fixed
-
-- `store/memory`: one snapshot record larger than the store's current `MaxObjectBytes` no longer discards the whole snapshot; it is passed over and the rest load. A hard epoch in the snapshot timed after the load is loaded at the load time.
-- `store/valkey`: a vary spec written by a newer codec (one with fields this version skips) no longer makes every swap by this version fail; the swap compares against the stored bytes once they decode to the record the caller read.
-- `store/valkey` local tier: a `Get` that read the server while this node's own `Set` was on the wire could keep the older record as the local copy until its expiry.
-
-### Changed behavior
-
 - `store/valkey`: the connect check also refuses a node with `maxmemory 0` (the server default), on which nothing bounds the keyspace. Set `maxmemory`, or `SkipPolicyCheck` to take over the guarantee.
 - `store/valkey`: with `HardEpochWait`, a hard epoch that no replica acknowledged in time is an error (wrapping `store.ErrUnavailable`), which `Purge` reports; it was reported as success.
 - `store/valkey`: an epoch time more than two hours plus `MaxClockSkew` past the server's clock is cut to that bound, so one node with a fast clock cannot purge everything stored over the next day.
 - Stores: `Entry.Size` charges 640 bytes per record (was 256), 320 more for a non-empty header map, and the body's capacity rather than its length. The engine copies a body read from the origin to its exact size when more than an eighth of its buffer is spare. A 100-byte response held 2.5 times the bytes it was charged; now the memory store's `MaxBytes` tracks its heap within about 25%. The same `MaxBytes` holds fewer small entries than before.
-### Changed behavior (breaker, limiter, shared streams)
 
 - Breaker: when nothing in the window succeeded and fewer than `MinPartitions` paths failed, the breaker opens for those paths only. Other paths are still fetched, and the first success closes it. Before, one path answering 503 with nobody else asking opened the breaker for the whole site. Way back: `MinPartitions: 1`.
 - Breaker: during the half-open ramp, a probe failing after another path's probe succeeded reopens the breaker only once `MinPartitions` paths' probes have failed in that period.
@@ -110,6 +60,48 @@ Format: one section per release, newest first. Changes land under "Unreleased" i
 - Shared streams: a reader moved off a shared stream resumes under its own request's context (values, and cancellation when its client leaves), never after `Close`, and only once.
 - Shared streams: the buffer grows with the distance between the readers instead of taking `Storable.MaxObjectBytes` on the first read, so a lone reader of an over-size object holds 64 KiB. Readers stalled at many offsets are moved off together after one second, not one second per offset. A read no longer scans and wakes every other reader: in the benchmark, 512 readers of one 4 MiB body finished in 0.14 s, down from 1.35 s.
 - A panic in background work (an owed refresh, a warm worker) is recovered and logged, and its limiter slot is released. Before, a panicking `Observer` in that work crashed the process.
+
+### Added
+
+- `weirhttp.AdminHandler`: purge, stats and incident mode over HTTP for library users, with the Caddy adapter's JSON shapes. It refuses requests from browser pages and non-JSON bodies; mount it on a private listener.
+- `observe/prom/alerts.yml` (Prometheus alert rules) and `observe/prom/dashboard.json` (a Grafana dashboard) over the existing metrics; runbook §3.
+
+- `Engine.Mode()` returns the incident mode in effect and when it reverts.
+
+- `store/memory`: `Store.SnapshotLoad()` reports what `New` did with the snapshot file (records loaded, skipped, expired, dropped, and whether the load failed closed).
+
+### Fixed
+
+- Hit-for-miss: behind a marker, a response whose headers already refuse storage (`private`, `no-store`, `Set-Cookie`) was read whole before the client got a byte, on every request. It now streams from its headers on; one whose headers allow storage is still read and stored.
+- Store breaker: any success reset the failure count, so a store failing most calls but not all never opened the breaker and every request paid `Timeouts.Store`; and when an open period ended every concurrent call went to the store at once. A failure now adds 2 to a score and a success takes 1, opening at 10 (5 failures in a row, as before, or more than a third of calls failing), and one probe call, detached from its caller's cancellation, tests the store after each open period.
+- Purge: a request whose fetch was in flight when a hard purge landed could still be answered with the purged body under stale-if-error, a coalescing timeout, shedding or an open breaker, because the fallback judged the epoch its lookup had read. The fallback now reads the epoch again.
+- Eager purge: the scrub ran under `Timeouts.Store` (50 ms by default) whatever deadline the caller passed, so `Purge{Hard, Eager}` against a Valkey store with more than a few thousand keys returned `ErrUnavailable` with a partial count. It now runs under the caller's context.
+- Invalidation: an epoch write that failed (a remote store timing out once, or its breaker open) was dropped, so the copy from before a successful `POST` stayed fresh until its TTL on every node. The engine now applies the failed epoch to its own lookups at once and retries it once a second until the store takes it. At most 1 024 are kept for the store; past that, this node treats everything older as purged in the same mode (soft or invalid) and other nodes miss the overflowed invalidations.
+- Coalescing: followers of a flight whose origin answered 500, 502, 503 or 504 received the leader's `Set-Cookie`, hop-by-hop fields and body, so one client's session could reach every client that joined it. Followers now get the status and the fields a shared cache could store, and no body when the response is `private` or `no-store`.
+
+- `store/memory`: one snapshot record larger than the store's current `MaxObjectBytes` no longer discards the whole snapshot; it is passed over and the rest load. A hard epoch in the snapshot timed after the load is loaded at the load time.
+- `store/valkey`: a vary spec written by a newer codec (one with fields this version skips) no longer makes every swap by this version fail; the swap compares against the stored bytes once they decode to the record the caller read.
+- `store/valkey` local tier: a `Get` that read the server while this node's own `Set` was on the wire could keep the older record as the local copy until its expiry.
+
+### Performance
+
+- `weirhttp`: a hit through `Handler` or `Middleware` with eight origin header fields and a 64 KiB body went from 21 allocations and 2,480 B to 14 and 1,544 B (`BenchmarkHandlerHit`, new). `WriteResponse` copies the header into `w.Header()` without cloning it first, and `Middleware` registers its client-gone hook only for a body that still streams from the origin.
+
+### Documentation
+
+- README: the performance table shows the `v1.2.0` release run; the quickstart sets a `Logger`, without which every warning is discarded; the purge, flood and Caddy latency results that go against Weir are stated; the Varnish row no longer claims a cross-key concurrency budget as a difference.
+- New `docs/troubleshooting.md`, with capacity planning from measured memory per entry.
+- `SECURITY.md`: assessment, fix and embargo targets, advisories and CVEs, supported Go versions. `CONTRIBUTING.md` stands alone for human contributors.
+- The OpenTelemetry module (FR-OBS-4) is marked as not built.
+
+### Tooling
+
+- `make vuln` scans every module and reports all of them before failing, where it stopped at the first.
+
+- The test that keeps `Origin.Fetch` in one place type-checks the package, so a method value, a type assertion to `OriginFunc` or an alias of `safeFetch` no longer slips past it. The standard-library-only check covers darwin, windows, 386 and wasm and every custom build tag. `scripts/trace.sh` counts a citation only inside a `Test` or `Fuzz` function and its doc comment, and now traces threat IDs.
+- CI: a `portability` job (darwin, windows and 386, the tagged files, a 90% coverage floor), cancelled runs on a new push, job timeouts. Nightly keeps its fuzz corpus between runs and opens an issue when it fails. `release-gate` repeats the sub-modules' race tests too.
+- `scripts/cache-tests.sh` fails on a test that now passes as well as on one that now fails (record it with `UPDATE=1`), reports a test that changed only once as flaky, refuses a suite ref the baseline was not made with, installs the suite's packages from a committed lockfile and picks free ports. The Caddy end-to-end tests pick free ports too.
+- Lint covers the `integration` and `load` tagged files and refuses unused `//nolint` directives.
 
 ## v1.2.0 (2026-10-22)
 

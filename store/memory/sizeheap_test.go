@@ -25,7 +25,7 @@ func TestSizeTracksHeap(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer s.Close() //nolint:errcheck // no snapshot
+			defer s.Close()
 			const n = 50000
 			now := time.Now()
 			var before, after runtime.MemStats
@@ -46,7 +46,7 @@ func TestSizeTracksHeap(t *testing.T) {
 			}
 			runtime.GC()
 			runtime.ReadMemStats(&after)
-			heap := float64(int64(after.HeapAlloc)-int64(before.HeapAlloc)) / n //nolint:gosec // heap sizes fit
+			heap := float64(int64(after.HeapAlloc)-int64(before.HeapAlloc)) / n
 			acc := float64(s.Bytes()) / n
 			if r := heap / acc; r < 0.8 || r > 1.25 {
 				t.Errorf("heap %.0f B per entry, accounted %.0f B: ratio %.2f, want 0.8 to 1.25", heap, acc, r)
