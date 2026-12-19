@@ -99,7 +99,7 @@ func (s *Store) Held(ctx context.Context, k store.Key) (bool, error) {
 		return false, nil
 	}
 	if s.local != nil {
-		s.local.writes[k[0]].Add(1)
+		s.local.begin(k)
 		_ = s.local.m.Delete(ctx, k)
 	}
 	cl, err := s.acquire(ctx)

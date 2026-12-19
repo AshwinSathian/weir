@@ -4,6 +4,10 @@ Format: one section per release, newest first. Changes land under "Unreleased" i
 
 ## Unreleased
 
+### Fixed
+
+- `store/valkey` local tier: a `Get` that read the server while this node's own `Set` was on the wire could keep the older record as the local copy until its expiry.
+
 ### Changed behavior
 
 - `store/valkey`: the connect check also refuses a node with `maxmemory 0` (the server default), on which nothing bounds the keyspace. Set `maxmemory`, or `SkipPolicyCheck` to take over the guarantee.
