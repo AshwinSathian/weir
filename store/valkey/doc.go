@@ -14,8 +14,9 @@
 // policy could evict one, which would turn a purge into a silent no-op. The
 // store checks the policy on every node it knows when it connects and stays
 // unavailable (errors wrap store.ErrUnavailable) while a node reports
-// anything else. Config.SkipPolicyCheck turns the check off for managed
-// services that disable CONFIG; the operator then owns that guarantee.
+// anything else, or reports maxmemory 0 (the server default, which bounds
+// nothing). Config.SkipPolicyCheck turns the check off for managed services
+// that disable CONFIG; the operator then owns both guarantees.
 //
 // New validates the configuration but does not connect. The first call that
 // needs the server dials it, so an unreachable server shows up as store

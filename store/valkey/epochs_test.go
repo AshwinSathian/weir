@@ -483,3 +483,12 @@ func TestEpochCallsHonorConnectPath(t *testing.T) {
 		t.Fatalf("NewestEpoch = %v", err)
 	}
 }
+
+// STO-5, T-29: every write carries how far ahead of the server's clock an
+// epoch may be: MaxClockSkew plus two hours, in whole seconds.
+func TestWriteArgsCarryMaxAhead(t *testing.T) {
+	s, _ := connected(t, func(c *Config) { c.MaxClockSkew = 3 * time.Second })
+	if got := s.writeArgs(store.EpochHard, true, store.TagGlobal(), time.Now(), false)[argMaxAhead]; got != "7203" {
+		t.Fatalf("max-ahead argument = %q, want 7203", got)
+	}
+}

@@ -6,6 +6,9 @@ Format: one section per release, newest first. Changes land under "Unreleased" i
 
 ### Changed behavior
 
+- `store/valkey`: the connect check also refuses a node with `maxmemory 0` (the server default), on which nothing bounds the keyspace. Set `maxmemory`, or `SkipPolicyCheck` to take over the guarantee.
+- `store/valkey`: with `HardEpochWait`, a hard epoch that no replica acknowledged in time is an error (wrapping `store.ErrUnavailable`), which `Purge` reports; it was reported as success.
+- `store/valkey`: an epoch time more than two hours plus `MaxClockSkew` past the server's clock is cut to that bound, so one node with a fast clock cannot purge everything stored over the next day.
 - Stores: `Entry.Size` charges 640 bytes per record (was 256), 320 more for a non-empty header map, and the body's capacity rather than its length. The engine copies a body read from the origin to its exact size when more than an eighth of its buffer is spare. A 100-byte response held 2.5 times the bytes it was charged; now the memory store's `MaxBytes` tracks its heap within about 25%. The same `MaxBytes` holds fewer small entries than before.
 
 ## v1.2.0 (2026-10-22)
