@@ -291,8 +291,9 @@ func TestDefaultTransportIgnoresProxyEnv(t *testing.T) {
 	}
 }
 
-// FR-UPG-1, INV-1: an Upgrade whose only token is h2c (curl --http2 on an
-// http URL) is served through the engine and keyed like a plain request;
+// FR-UPG-1, INV-1: an Upgrade without a websocket token (h2c from curl
+// --http2 on an http URL, or an invented one) is served through the engine
+// and keyed like a plain request;
 // the origin never sees Upgrade or HTTP2-Settings. h2c next to websocket
 // still routes around the engine (T-44).
 func TestH2CUpgradeServedNormally(t *testing.T) {
@@ -321,6 +322,13 @@ func TestH2CUpgradeServedNormally(t *testing.T) {
 		code, h := send("h2c")
 		if code != http.StatusOK || !strings.Contains(h.Get("Cache-Status"), "hit") {
 			t.Errorf("h2c: status %d Cache-Status %q, want a hit on the plain entry", code, h.Get("Cache-Status"))
+		}
+		// SEC-2 (v1.2.0 review), T-44: an invented Upgrade value is ignored,
+		// so it cannot take a request around the cache and its limiter.
+		for range 5 {
+			if code, h := send("nonsense"); code != http.StatusOK || !strings.Contains(h.Get("Cache-Status"), "hit") {
+				t.Errorf("Upgrade nonsense: status %d Cache-Status %q, want a hit", code, h.Get("Cache-Status"))
+			}
 		}
 		if code, _ := send("h2c, websocket"); code != http.StatusNotImplemented {
 			t.Errorf("h2c, websocket: status %d, want 501 from Handler", code)

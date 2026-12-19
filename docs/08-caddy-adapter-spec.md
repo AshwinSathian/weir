@@ -100,7 +100,7 @@ Consequences, accepted:
 
 `ServeHTTP(w, r, next)`:
 
-0. If the request is `CONNECT` or a protocol upgrade (FR-UPG-1), call `next.ServeHTTP(w, r)` and return; WebSockets never touch the engine. Caddy's own detector (`upgradeType` in `reverseproxy.go`) is unexported and ignores `CONNECT`, so the adapter uses `internal/keys.IsUpgrade`, the function `weirhttp.Middleware` uses. Go's `internal` rule is path-based, so `github.com/AshwinSathian/weir/caddy` may import it although it is a separate module; the module skeleton card (P2-01) proves it compiles.
+0. If the request is `CONNECT` or a WebSocket upgrade (FR-UPG-1; any other `Upgrade` value is ignored and served through the engine), call `next.ServeHTTP(w, r)` and return; WebSockets never touch the engine. Caddy's own detector (`upgradeType` in `reverseproxy.go`) is unexported and ignores `CONNECT`, so the adapter uses `internal/keys.IsUpgrade`, the function `weirhttp.Middleware` uses. Go's `internal` rule is path-based, so `github.com/AshwinSathian/weir/caddy` may import it although it is a separate module; the module skeleton card (P2-01) proves it compiles.
 1. `req := weirhttp.RequestFrom(r)`.
 2. `origin := nextOrigin{next: next, base: r}`.
 3. `resp, err := engine.Serve(r.Context(), req, origin)`.

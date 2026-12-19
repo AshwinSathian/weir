@@ -292,7 +292,7 @@ func (h *Handler) Cleanup() error {
 }
 
 // ServeHTTP implements caddyhttp.MiddlewareHandler (08 §4). CONNECT and
-// upgrades go to next without touching the engine (FR-UPG-1). Engine errors
+// WebSocket upgrades go to next without touching the engine (FR-UPG-1). Engine errors
 // come back as caddyhttp errors so the operator's handle_errors routes run
 // (D34).
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler) error {

@@ -634,7 +634,7 @@ Open: none.
 
 ### 14.3 Upgrades and CONNECT (D27)
 
-- FR-UPG-1. `Serve` returns `ErrUpgradeNotSupported` (status 501 via `StatusCode`, but adapters should never get there) for requests with method `CONNECT` (which also covers HTTP/2 and HTTP/3 extended CONNECT WebSockets, RFC 8441 and RFC 9220) or with `Connection: upgrade` and an `Upgrade` field, except an `Upgrade` whose only token is `h2c` (any case). RFC 9110 §7.8 lets a server ignore `Upgrade`, so that request is served, keyed and forwarded like a plain one; `Upgrade` and `HTTP2-Settings` are hop-by-hop and never reach the origin (FR-FWD-2). `h2c` next to any other token is still an upgrade. `weirhttp` and the Caddy adapter detect these first and hand them to the next handler directly, outside the limiter.
+- FR-UPG-1. `Serve` returns `ErrUpgradeNotSupported` (status 501 via `StatusCode`, but adapters should never get there) for requests with method `CONNECT` (which also covers HTTP/2 and HTTP/3 extended CONNECT WebSockets, RFC 8441 and RFC 9220) or with `Connection: upgrade` and an `Upgrade` field holding a `websocket` token (any case, with or without a version). RFC 9110 §7.8 lets a server ignore `Upgrade`, so a request whose `Upgrade` names anything else (`h2c`, `TLS/1.0`, a made-up value) is served, keyed and forwarded like a plain one; `Upgrade` and `HTTP2-Settings` are hop-by-hop and never reach the origin (FR-FWD-2). Before v1.3 every `Upgrade` value but a lone `h2c` went around the engine, so a client could take any cacheable request past the cache, the limiter and the breaker by adding two fields. `weirhttp` and the Caddy adapter detect these first and hand them to the next handler directly, outside the limiter.
 
 ### 14.4 Event streams (D28)
 

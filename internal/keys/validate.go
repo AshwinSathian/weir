@@ -33,18 +33,20 @@ func Validate(r *Request, c *Config) (string, error) {
 
 // IsUpgrade reports CONNECT in any form, including HTTP/2 and HTTP/3
 // extended CONNECT, which carries no Upgrade field (T-44), and requests
-// with an "upgrade" Connection option plus an Upgrade field other than a
-// lone h2c. Adapters use it to route these around the engine (FR-UPG-1).
+// with an "upgrade" Connection option plus a websocket token in Upgrade.
+// Adapters use it to route these around the engine (FR-UPG-1).
 func IsUpgrade(method string, h http.Header) bool {
 	// Methods are case-sensitive (RFC 9110 §9.1): "connect" is an unknown
 	// method and goes forward as ClassPass, never through a tunnel.
 	if method == http.MethodConnect {
 		return true
 	}
-	// RFC 9110 §7.8 lets a server ignore Upgrade. A lone h2c is ignored so
-	// "curl --http2 http://..." is served; Upgrade and HTTP2-Settings are
+	// RFC 9110 §7.8 lets a server ignore Upgrade. Only WebSocket is taken:
+	// any other value (h2c from "curl --http2 http://...", or one a client
+	// invents to slip past the cache, limiter and breaker) is ignored and the
+	// request served as a plain one. Upgrade and HTTP2-Settings are
 	// hop-by-hop, so key and forward stay equal.
-	if up := h["Upgrade"]; len(up) == 0 || onlyH2C(up) {
+	if !hasWebSocket(h["Upgrade"]) {
 		return false
 	}
 	for _, line := range h["Connection"] {
@@ -57,20 +59,18 @@ func IsUpgrade(method string, h http.Header) bool {
 	return false
 }
 
-// onlyH2C reports whether the Upgrade lines hold exactly one token, h2c.
-func onlyH2C(lines []string) bool {
-	n := 0
+// hasWebSocket reports whether an Upgrade token names the websocket
+// protocol (RFC 6455 §4.1), with or without a version.
+func hasWebSocket(lines []string) bool {
 	for _, line := range lines {
 		for tok := range strings.SplitSeq(line, ",") {
-			if tok = trimOWS(tok); tok == "" {
-				continue
-			}
-			if n++; n > 1 || !strings.EqualFold(tok, "h2c") {
-				return false
+			name, _, _ := strings.Cut(trimOWS(tok), "/")
+			if strings.EqualFold(name, "websocket") {
+				return true
 			}
 		}
 	}
-	return n == 1
+	return false
 }
 
 func checkPath(method, p string, limit int) string {
