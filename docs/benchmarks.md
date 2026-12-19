@@ -61,6 +61,17 @@ Hits carry `Content-Length` and are written with one `io.Copy` of the stored bod
 
 What this does not settle: where the 20 250 step saturates. Round 3 recorded only the cache container's CPU. `speed.sh` now also records the load generator's CPU and the Docker VM's busy CPU around every run (`<test>.load`), and `p99-by-rate.sh` prints them, so the next round answers it. A timing round that passes the drift gate of 11 §6 is still needed before any latency comparison is published.
 
+A scaled-down round on the same day points the same way, but does not place the step. It ran Weir v1.3.1 on Caddy 2.11.9, 64 KiB only, three repetitions of `caddy-weir`, `weirproxy`, nginx and Varnish, with the new CPU recording. Docker had 6 CPUs instead of 8 (cache 2 cores, load generator 3, origin 1), the host's load average was 8 to 13, and other projects' containers shared the Docker VM. Every repetition failed the drift gate (the control's p50 moved 17 to 72%, its p99 ranged from 1.5 to 532 ms), so it is an observation, not a result. Grouped by how many of the VM's 6 cores were busy during the run:
+
+| Docker VM busy cores | Runs | p99 | Most the cache used |
+|---|---|---|---|
+| under 1 | 19 | 0.6 to 3.3 ms | 0.30 cores |
+| 1 to 2.5 | 22 | 1.5 to 235 ms | 0.63 cores |
+| 2.5 to 4.5 | 2 | 140 to 405 ms | 0.77 cores |
+| 4.5 or more | 6 | 0.33 to 10.3 s | 2.15 cores |
+
+The tail followed the VM's total CPU, for every subject, while the cache stayed well under its 2 cores. The one run where a cache reached its limit (`weirproxy` at 20 250, 2.15 cores) also had the load generator at all of its 3 cores (3.08) and the VM at 5.8 of 6. The load generator costs about 0.14 cores per 1 000 requests a second at 64 KiB, so in round 3's layout it needed close to 3 of its 4 cores at 20 250. On this smaller rig, outside the second repetition (disturbed from its first run), tails started at 4 000 to 6 000 requests a second. Placing the round 3 step needs the 8-CPU rig on a quiet machine. Raw output: [benchmarks/scaled-speed-round-2026-12-19.txt](benchmarks/scaled-speed-round-2026-12-19.txt).
+
 ### v1.3.0 release (2026-12-19)
 
 The reference machine (Apple M4 Pro, 12 cores), Go 1.27.5. Load average 3 to 7 during the runs (an editor and an idle virtual machine stayed open), so it was quieter than a working day but not idle. Test binaries built at the tag `v1.2.0` and at `main` `b60aaac` (the `v1.3.0` code), eight interleaved runs each, `benchstat`. Raw output: [benchmarks/v1.3.0-release-2026-12-19-v1.2.0.txt](benchmarks/v1.3.0-release-2026-12-19-v1.2.0.txt) and [benchmarks/v1.3.0-release-2026-12-19-v1.3.0.txt](benchmarks/v1.3.0-release-2026-12-19-v1.3.0.txt).
