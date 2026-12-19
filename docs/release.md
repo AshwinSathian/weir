@@ -6,7 +6,7 @@ How to cut a release (written for `v1.0.0`; substitute the version). Weir is fou
 
 ## Toolchain
 
-Build, test and release with the latest patch of Go 1.27 (1.27.3 or later; `GOTOOLCHAIN=go1.27.3` works when the installed Go is older). `make vuln` must be clean on the release machine: 1.27.1 reports nine reachable standard library vulnerabilities and 1.27.2 one more (GO-2026-6809, `crypto/x509`), through `weirhttp`, the memory store's snapshot writer and the example proxy. The workflows use `go-version: "1.27"` and `"1.26"`, which resolve to the latest patch, and the nightly workflow runs `govulncheck` on both every day, so a new standard library finding shows up within a day of its publication.
+Build, test and release with the latest patch of Go 1.27 (1.27.5 or later; `GOTOOLCHAIN=go1.27.5` works when the installed Go is older). `make vuln` must be clean on the release machine: 1.27.1 reports nine reachable standard library vulnerabilities and 1.27.2 one more (GO-2026-6809, `crypto/x509`), through `weirhttp`, the memory store's snapshot writer and the example proxy. The workflows use `go-version: "1.27"` and `"1.26"`, which resolve to the latest patch, and the nightly workflow runs `govulncheck` on both every day, so a new standard library finding shows up within a day of its publication.
 
 ## Gate before any tag
 

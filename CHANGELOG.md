@@ -4,6 +4,17 @@ Format: one section per release, newest first. Changes land under "Unreleased" i
 
 ## Unreleased
 
+### Security
+
+- `caddy`: `github.com/klauspost/compress` v1.20.2 for GO-2026-6865 (merged 2026-11-10 without an entry here).
+- `caddy`: Caddy v2.11.9, `golang.org/x/net` v0.64.0 (GO-2026-7051, GO-2026-7052), OpenTelemetry v1.47.0 (GO-2026-6974, GO-2026-6975), `go-jose/v4` v4.1.6.
+- `caddy`: GO-2026-6810 to 6813 in `go-jose/v3` stay reachable through Caddy's PKI app (`smallstep/certificates`); no fixed release exists. `make vuln` lists them in `scripts/vuln-allow.txt` until 2027-03-31.
+- Build with Go 1.27.5 or 1.26.12 or later: earlier patches carry five reachable standard library findings (GO-2026-6859, 7038, 7049, 7051, 7052).
+
+### Tooling
+
+- `make vuln` scans every module and reports all of them before failing, where it stopped at the first.
+
 ## v1.2.0 (2026-10-22)
 
 Over-size responses shared among waiting clients, coalescing across nodes and a local tier for the Valkey store, Go 1.26 support, and fixes for the scenarios the second comparison round showed Weir losing. Four defaults change; each entry under "Changed behavior" gives the way back.
