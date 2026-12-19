@@ -11,6 +11,7 @@ Format: one section per release, newest first. Changes land under "Unreleased" i
 - An `Observer` panic is recovered: the event is dropped and the first panic is logged at error level. Before, a panic on `EvFetchEnd` was answered as an origin error (502) and counted by the breaker.
 - `Serve` and `Warm` with a nil context, a nil origin or (`Warm`) a nil request sequence return a `RequestError` (`nil-context`, `nil-origin`, `nil-requests`). Before, a nil context panicked inside an engine goroutine and a nil origin came back as an origin panic.
 - `Purge` with nothing to purge returns a `RequestError` with reason `purge-empty`, where it returned nil.
+- `Config.KeyGeneration()` also covers `Bypass.Cookies` and `Bypass.Headers`. Under `ForwardAll` a session cookie reached the origin unkeyed until a bypass rule named it, and the entries stored before stayed reachable. A configuration with neither list set keeps its digest, so upgrading empties no cache; one that sets either gets a new digest once.
 - `SetMode(ModeNormal, 0)` is accepted (the ttl is ignored for `ModeNormal`), and `SetMode` after `Close` returns `ErrClosed`.
 
 ### Added
