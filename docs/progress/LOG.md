@@ -175,3 +175,11 @@ Entry template for new sessions:
 - Follow-ups: card file "Outcome" and "Not in v1.3.0"; CODEOWNERS needs the ruleset to require code-owner review; SECURITY.md targets and the published p99 figure need the owner's confirmation.
 - Context: one long orchestrating session; cards done by subagents.
 
+
+## 2026-12-19 · v1.3.0 release · done
+- Branch / PR: review/v1.3 / #174 merged; #175 (cache-tests baseline), #176 (CHANGELOG date, install lines, gate records) merged; this pull request records the release
+- Done: v1.3.0 tagged for all four modules after a `v1.3.0-rc.1` rehearsal; GitHub release from the CHANGELOG; `WEIR_VERSION` in `caddy-published` moved to v1.3.0. Dependabot #171 and #172 merged.
+- Tests: `release-gate` 50454981982, 40 of 40 jobs; `make load` six of six; benchstat against v1.2.0 (plain hit unchanged); `make cache-tests` after re-recording five by-design differences; `make release-smoke` and runbook 7.8 against Caddy built from the tags.
+- Deviations: CI fixes found after the review merge: README threat count (site-check) and the 386 origin-rule test (cgo off for the source importer). Load and benchmarks ran at load average 3 to 7, not idle; benchmarks.md says so. Install lines moved in the step-1 PR as v1.2.0 did, although release.md step 10 says after the tag; site-check needs them in step.
+- Follow-ups: owner-only ruleset settings under "Waiting on Ashwin"; release.md step 10 wording on the README install block.
+- Context: one long orchestrating session.

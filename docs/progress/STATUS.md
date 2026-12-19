@@ -1,17 +1,18 @@
 # Status
 
 Updated: 2026-12-19
-Phase: v1.3.0 in review. The fixes for the adversarial review of v1.2.0 (34 cards, docs/cards/23-review-v1.3.md) are on `review/v1.3`.
-Current card: R3-00 to R3-33
-Card state: awaiting-merge
-Branch: review/v1.3
-PR: see the open pull request from `review/v1.3`
-Next card: none open. Next steps: merge `review/v1.3`; run the release gate and the v1.3.0 release (docs/release.md), with `make load`, the benchmarks and `make cache-tests` on a quiet machine first.
-Next release: v1.3.0. The measurement items from 2026-10-23 (control CPU in `speed.sh`, the caddy-weir p99 profile, the pointer-light layout) are still open; see docs/cards/23-review-v1.3.md "Not in v1.3.0".
+Phase: v1.3.0 released 2026-12-19 (tags `v1.3.0`, `observe/prom/v1.3.0`, `store/valkey/v1.3.0`, `caddy/v1.3.0`; branch `release/v1.3.0`; GitHub release published). The fixes for the adversarial review of v1.2.0 (34 cards, docs/cards/23-review-v1.3.md) are in it.
+Current card: none
+Card state: ready
+Branch: main
+PR: none open
+Next card: none open. Candidates are in docs/cards/23-review-v1.3.md "Not in v1.3.0".
+Next release: not planned. The measurement items from 2026-10-23 (control CPU in `speed.sh`, the caddy-weir p99 profile, the pointer-light layout) are still open.
 
 ## Waiting on Ashwin
 
-- None.
+- Settings only the owner can change (CLAUDE.md forbids sessions from touching rulesets): require code-owner review in `protect-main` so CODEOWNERS takes effect, and add a tag ruleset that stops `v*` tags being moved or deleted (CI-2 of the v1.2 review).
+- Deploy the site after the v1.3.0 release (`make site-deploy BRANCH=main`), if the session did not.
 
 ## Notes for the next session
 
