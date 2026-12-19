@@ -28,8 +28,11 @@ func TestLimiterFourFloodsLeaveRoom(t *testing.T) {
 			}
 		}
 		synctest.Wait()
-		if in, q := l.Counts(); in != 64 || q > 8192-8192/4 {
-			t.Fatalf("inflight %d, queued %d; want 64 and at most %d", in, q, 8192-8192/4)
+		// A partition with fewer than PerPartition waiters may still enter the
+		// reserved quarter, so each of the four may hold up to 16 places in
+		// it, depending on the order its goroutines ran in.
+		if in, q := l.Counts(); in != 64 || q > 8192-8192/4+4*16 {
+			t.Fatalf("inflight %d, queued %d; want 64 and at most %d", in, q, 8192-8192/4+4*16)
 		}
 		got := make(chan error, 1)
 		go func() {
@@ -46,14 +49,16 @@ func TestLimiterFourFloodsLeaveRoom(t *testing.T) {
 		default:
 		}
 		// The flooded fetches end one at a time, 50 ms apart.
+		// got is checked before each release: a select over both channels
+		// picks at random when both are ready and would count extra releases.
 		for i := 0; ; i++ {
 			select {
 			case err := <-got:
 				if err != nil {
 					t.Fatalf("fifth partition: %v", err)
 				}
-				if i > 8 {
-					t.Fatalf("fifth partition served after %d releases, want within 8", i)
+				if i > 2 {
+					t.Fatalf("fifth partition served after %d releases, want within 2", i)
 				}
 				cancel()
 				synctest.Wait()
@@ -61,11 +66,12 @@ func TestLimiterFourFloodsLeaveRoom(t *testing.T) {
 					(<-held).Release()
 				}
 				return
-			case p := <-held:
-				time.Sleep(50 * time.Millisecond)
-				p.Release()
-				synctest.Wait()
+			default:
 			}
+			p := <-held
+			time.Sleep(50 * time.Millisecond)
+			p.Release()
+			synctest.Wait()
 		}
 	})
 }

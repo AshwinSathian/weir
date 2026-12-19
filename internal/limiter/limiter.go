@@ -606,6 +606,14 @@ func (l *Limiter) grant() {
 // Per-host FIFOs if that ever shows.
 func (l *Limiter) grantFrom(q *fq) {
 	for q.n > 0 && l.inflight < l.limit() {
+		// The partition holding the fewest slots goes first. A plain walk
+		// from where the last one stopped let a flooded partition that had
+		// just released a slot win it back ahead of a path holding none
+		// (CON-3: a fifth path waited 10 releases).
+		if p := l.leastLoaded(q); p != nil && l.grantOne(q, p) {
+			q.next = p.idx + 1
+			continue
+		}
 		granted := false
 		for range len(q.ring) {
 			if l.inflight >= l.limit() {
@@ -631,6 +639,31 @@ func (l *Limiter) grantFrom(q *fq) {
 			return
 		}
 	}
+}
+
+// leastLoaded returns the waiting partition that holds the fewest slots
+// and is not blocked, the first one from q.next on a tie, or nil. It stops
+// at a partition holding none. Caller holds l.mu.
+//
+// ponytail: one pass over the ring per grant, so O(partitions with
+// waiters), at most MaxQueue; the flood case has a handful. A heap keyed
+// on slots held if many-path floods show up in the limiter benchmark.
+func (l *Limiter) leastLoaded(q *fq) *pq {
+	var best *pq
+	n := len(q.ring)
+	for i := range n {
+		p := q.ring[(q.next+i)%n]
+		if p == nil || l.partBlocked(p.part) {
+			continue
+		}
+		if best == nil || l.byPart[p.part] < l.byPart[best.part] {
+			best = p
+			if l.byPart[p.part] == 0 {
+				break
+			}
+		}
+	}
+	return best
 }
 
 // partBlocked reports whether no waiter of part can run because the
