@@ -174,6 +174,6 @@ Origin calls and failed clients under herds, expiry, outages, a flood, a purge a
 - Where memory was measured, Weir held the most per small stored object of the caches measured, and had the lowest hit ratio when a scan pushed entries out (the [benchmarks page](/benchmarks/#speed-and-memory-counts)).
 - It does not store responses over 1 MiB by default, and nothing is served stale unless you or the origin allow it. See the list on the [benchmarks page](/benchmarks/#what-the-numbers-say-about-weir).
 - In the latest round it still refused most clients of a flooded path while the origin had room, left some pages unrefreshed seconds after a soft purge, kept failing clients for a moment after an origin recovered when stale serving was off, and refetched every page after a restart unless the snapshot is told to keep freshness. The [benchmarks page](/benchmarks/#what-the-third-round-changed-in-weir) shows what the latest release changed and what it did not.
-- 81 of the 365 cache-tests fail, most by design, and more with stale serving turned on; read [the reasons](/conformance/) before deciding they suit you.
+- 86 of the 365 cache-tests fail, most by design, and more with stale serving turned on; read [the reasons](/conformance/) before deciding they suit you.
 - Two store implementations, two adapters, no scripting.
 - The residual risks listed on the [security page](/security/#residual-risks-in-plain-language) are real.

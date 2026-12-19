@@ -1,6 +1,6 @@
 ---
 title: Conformance
-description: Results from the cache-tests suite. 284 of 365 tests pass, and each of the other 81 has a written reason.
+description: Results from the cache-tests suite. 279 of 365 tests pass, and each of the other 86 has a written reason.
 wide: true
 source: docs/cache-tests-expected-failures.md
 ---
@@ -10,10 +10,10 @@ source: docs/cache-tests-expected-failures.md
 | | |
 |---|---:|
 | Tests in the suite (commit `d644cf4`) | 365 |
-| Pass | 284 |
-| Fail, each explained below | 81 |
+| Pass | 279 |
+| Fail, each explained below | 86 |
 
-The suite's authors say that passing everything means nothing: many tests check optional behavior, and some check behavior a careful shared cache should refuse. Most of Weir's 81 are deliberate. Weir ignores client `no-cache` by default, refuses to store `Set-Cookie` responses, does not store 206 responses, and treats a malformed `max-age` as zero. Each row below gives the reason and the decision or requirement behind it.
+The suite's authors say that passing everything means nothing: many tests check optional behavior, and some check behavior a careful shared cache should refuse. Most of Weir's 86 are deliberate. Weir ignores client `no-cache` by default, refuses to store `Set-Cookie` responses, does not store 206 responses, and treats a malformed `max-age` as zero. Each row below gives the reason and the decision or requirement behind it.
 
 A nightly job reruns the suite and fails only when a test that passed in this baseline stops passing. Reproduce it with `make cache-tests`.
 
@@ -32,7 +32,7 @@ The same suite was run against Varnish, nginx and the Caddy cache-handler, each 
 
 The requirement-by-requirement mapping is in [section 8 of the technical specification](https://github.com/AshwinSathian/weir/blob/main/docs/01-technical-spec.md#8-rfc-conformance-summary).
 
-## The 81 expected failures
+## The 86 expected failures
 
 Rendered from [docs/cache-tests-expected-failures.md](https://github.com/AshwinSathian/weir/blob/main/docs/cache-tests-expected-failures.md). The reasons were read off the requirements and the suite's request logs. They were not each traced through the code.
 

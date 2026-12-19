@@ -1,9 +1,9 @@
 # cache-tests expected failures
 
-Updated: 2026-10-23
-Last verified: 2026-10-12, `make cache-tests` on the Mac with Go 1.27.2 against `main`, no regression from the baseline (docs/progress/LOG.md, rc-rehearsal entry).
+Updated: 2026-12-19
+Last verified: 2026-12-19, `make cache-tests` on the Mac with Go 1.27.5 against `main` at `654c347`; the only differences from the previous baseline are the five v1.3 rows below, recorded with `UPDATE=1`.
 
-Tests from [http-tests/cache-tests](https://github.com/http-tests/cache-tests) that `examples/weirproxy` fails, from the run recorded in `testdata/cache-tests-baseline.json` (suite commit `d644cf4`, 365 tests, 284 pass, 81 fail). The nightly job (docs/07 §8) fails only when a test that passed in the baseline fails now, so this list is documentation, not configuration. Update both files together with `UPDATE=1 scripts/cache-tests.sh`.
+Tests from [http-tests/cache-tests](https://github.com/http-tests/cache-tests) that `examples/weirproxy` fails, from the run recorded in `testdata/cache-tests-baseline.json` (suite commit `d644cf4`, 365 tests, 279 pass, 86 fail). The nightly job (docs/07 §8) fails only when a test that passed in the baseline fails now, so this list is documentation, not configuration. Update both files together with `UPDATE=1 scripts/cache-tests.sh`.
 
 The proxy runs with default Weir settings plus `-forward-allow Req-Num,Test-ID,Test-Name,Foo,Bar,Baz,Abc`. The first three are the suite's own bookkeeping headers; the others are request headers its Vary tests set. Without them strict forwarding (D4) hides the headers and the suite cannot run.
 
@@ -21,7 +21,8 @@ Passing everything means nothing (the suite's own words). Rows with a requiremen
 | `method-POST`, `head-200-freshness-update`, `head-200-retain`, `head-200-update`, `head-410-update`, `head-writethrough` | Only a forwarded `GET` response is stored, so a `POST` or `HEAD` response never updates an entry | FR-STO-1 |
 | `headers-store-Set-Cookie`, `other-set-cookie` | A response with `Set-Cookie` is not stored unless `Storable.StripSetCookie` is set | FR-STO-6, D31 |
 | `conditional-etag-forward`, `conditional-etag-forward-unquoted`, `conditional-etag-vary-headers-mismatch` | Client `If-None-Match` is not forwarded on a cacheable request; only the keyed, allowed and protocol headers are | D4 |
-| `304-etag-update-response-Content-Encoding`, `304-etag-update-response-Content-Type` | A 304 does not change `Content-Encoding` or `Content-Type`: they describe the stored body | FR-SRV-3 |
+| `304-etag-update-response-Content-Encoding`, `304-etag-update-response-Content-Type`, `304-etag-update-response-Content-Range` | A 304 does not change `Content-Encoding`, `Content-Type` or `Content-Range`: they describe the stored body (`Content-Range` since v1.3, RFC 9110 §15.4.5) | FR-SRV-3 |
+| `headers-store-Clear-Site-Data`, `headers-store-Set-Cookie2`, `304-etag-update-response-Clear-Site-Data`, `304-etag-update-response-Set-Cookie2` | Since v1.3 these fields are never stored: they speak to the one client that got the response, and a replayed `Clear-Site-Data` would log out every visitor for the TTL | FR-STO-11, SEC-13 of the v1.2 review |
 | `304-etag-update-response-Set-Cookie` | The setup response carries `Set-Cookie`, so it is never stored | FR-STO-6, D31 |
 | `freshness-max-age-100a`, `freshness-max-age-a100`, `freshness-max-age-decimal-five`, `freshness-max-age-decimal-zero`, `freshness-max-age-two-fresh-stale-sameline`, `freshness-max-age-two-fresh-stale-sepline`, `freshness-max-age-two-stale-fresh-sameline`, `freshness-max-age-two-stale-fresh-sepline` | A non-integer `max-age`, or one repeated with different values, makes the lifetime zero | FR-FRS-2 |
 | `freshness-max-age-date` | Age ignores `apparent_age`, so a skewed origin `Date` does not turn the cache off | FR-FRS-4, T-30 |

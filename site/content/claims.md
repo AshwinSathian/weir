@@ -58,7 +58,7 @@ Machine for every `docs/benchmarks.md` row unless noted: Apple M4 Pro, 12 cores,
 
 | Claim | Source | Checked |
 |---|---|---|
-| 284 of 365 cache-tests pass, 81 explained | `docs/cache-tests-expected-failures.md` | 2026-10-12 |
+| 279 of 365 cache-tests pass, 86 explained | `docs/cache-tests-expected-failures.md` | 2026-12-19 |
 | threat, risk and invariant counts | counted from `docs/06-threat-model.md` at build time (`lib/tables.ts`); the README's numbers are checked by `scripts/check.mjs counts` | 2026-10-12 |
 | 30 fuzz targets, 60 minutes each; failure-mode tests 100 times under `-race` | `docs/release.md` gate log, run 38369566716 | 2026-10-13 |
 | 0 third-party imports in the root module | `deps_test.go` | 2026-10-12 |
