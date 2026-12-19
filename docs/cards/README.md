@@ -54,3 +54,4 @@ There are no L cards. A card that grows past M during the session is split (see 
 | [20-later.md](20-later.md) | Phase 2, 2.5 and 3 entry cards |
 | [21-comparison.md](21-comparison.md) | comparison benchmark against other caches (docs/11) |
 | [22-hardening.md](22-hardening.md) | v1.1 hardening after the adversarial review of v1.0.1 |
+| [23-review-v1.3.md](23-review-v1.3.md) | v1.3 fixes after the adversarial review of v1.2.0 |
