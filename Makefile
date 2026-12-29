@@ -15,7 +15,7 @@ SUBMODULES := $(patsubst ./%/go.mod,%,$(shell find . -mindepth 2 -name go.mod -n
 SITE_PROJECT ?= weir-site
 SITE_URL ?= https://weir.ashwinsathian.com
 
-.PHONY: site-check site-build site-deploy release-smoke release-check check fmt-check vet lint test modules test-short trace trace-strict fuzz-short bench load cache-tests vuln card next test-valkey compare
+.PHONY: site-check site-build site-deploy-args site-deploy release-smoke release-check check fmt-check vet lint test modules test-short trace trace-strict fuzz-short bench load cache-tests vuln card next test-valkey compare
 
 ## check: everything a card must pass before handoff (CI runs the same)
 check: fmt-check vet lint test modules trace-strict
@@ -122,15 +122,27 @@ site-build:
 
 ## site-deploy: check, build and upload to Cloudflare Pages (wrangler must be logged in): make site-deploy BRANCH=main. Every upload is compared with the build. Production gets the files only after the same files were right on a preview; any other branch is a preview
 BRANCH ?= main
-site-deploy: site-check
+# The recipe reads these three from the environment, as text: $(value) keeps
+# make from expanding what is in them, and the quotes keep the shell from it.
+override BRANCH := $(value BRANCH)
+override SITE_PROJECT := $(value SITE_PROJECT)
+override SITE_URL := $(value SITE_URL)
+export BRANCH SITE_PROJECT SITE_URL
+site-deploy-args:
+	@bash -c 'set -eu; name="^[A-Za-z0-9._/][A-Za-z0-9._/-]*$$"; url="^https://[A-Za-z0-9.-]+$$"; \
+	  [[ $$BRANCH =~ $$name ]] || { echo "site-deploy: bad BRANCH" >&2; exit 2; }; \
+	  [[ $$SITE_PROJECT =~ $$name ]] || { echo "site-deploy: bad SITE_PROJECT" >&2; exit 2; }; \
+	  [[ $$SITE_URL =~ $$url ]] || { echo "site-deploy: bad SITE_URL" >&2; exit 2; }'
+
+site-deploy: site-deploy-args site-check
 ifeq ($(BRANCH),main)
 	cd site && node scripts/check.mjs release
-	cd site && wrangler pages deploy out --project-name $(SITE_PROJECT) --branch preflight
-	cd site && node scripts/live.mjs https://preflight.$(SITE_PROJECT).pages.dev
-	cd site && wrangler pages deploy out --project-name $(SITE_PROJECT) --branch main
-	cd site && node scripts/live.mjs $(SITE_URL) || { \
-	  echo "The preview was right and $(SITE_URL) is not, so look at the domain first (site/README.md, Deployment). To go back: check out the commit of the deployment before (wrangler pages deployment list --project-name $(SITE_PROJECT) --environment production) and run this again." >&2; exit 1; }
+	cd site && wrangler pages deploy out --project-name "$$SITE_PROJECT" --branch preflight
+	cd site && node scripts/live.mjs "https://preflight.$$SITE_PROJECT.pages.dev"
+	cd site && wrangler pages deploy out --project-name "$$SITE_PROJECT" --branch main
+	cd site && node scripts/live.mjs "$$SITE_URL" || { \
+	  echo "The preview was right and $$SITE_URL is not, so look at the domain first (site/README.md, Deployment). To go back: check out the commit of the deployment before (wrangler pages deployment list --project-name $$SITE_PROJECT --environment production) and run this again." >&2; exit 1; }
 else
-	cd site && wrangler pages deploy out --project-name $(SITE_PROJECT) --branch $(BRANCH)
-	cd site && node scripts/live.mjs https://$(BRANCH).$(SITE_PROJECT).pages.dev
+	cd site && wrangler pages deploy out --project-name "$$SITE_PROJECT" --branch "$$BRANCH"
+	cd site && node scripts/live.mjs "https://$$(printf %s "$$BRANCH" | tr A-Z a-z | tr -c a-z0-9 - | cut -c1-28).$$SITE_PROJECT.pages.dev"
 endif

@@ -63,9 +63,9 @@
       "Bash(gh pr list *)",
       "Bash(gh pr diff *)",
       "Bash(gh pr checks *)",
-      "Bash(gh pr merge *)",
+      "Bash(scripts/merge-pr.sh *)",
       "Bash(make site-check)",
-      "Bash(make site-deploy *)"
+      "Bash(make site-deploy BRANCH=main)"
     ],
     "deny": [
       "Bash(git push --force *)",
@@ -81,6 +81,11 @@
       "Bash(go *-vettool*)",
       "Bash(git push * :**)",
       "Bash(git push *+*)",
+      "Bash(git push -d *)",
+      "Bash(git push * -d*)",
+      "Bash(git push *--delete*)",
+      "Bash(git push *--mirror*)",
+      "Bash(git push *--prune*)",
       "Bash(git push * --force*)",
       "Bash(git push * -f*)",
       "Bash(git restore *)",
