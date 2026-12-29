@@ -1,10 +1,6 @@
 # CLAUDE.md
 
-Instructions for Claude Code (and any other agent or contributor) building Weir. Read this file fully before touching code. It is short on purpose; the detail lives in `docs/`.
-
-## What Weir is
-
-A Go library that sits between an HTTP server and an origin and makes shared-cache decisions per request: RFC 9111 caching plus request coalescing, TTL jitter, an origin concurrency limiter, stale-while-revalidate and stale-if-error, a circuit breaker, negative caching, lazy purges, and a cache key treated as a security boundary. Adapters (`weirhttp` for net/http, `caddy`) handle the wire.
+Weir is a Go library that makes shared-cache decisions per request between an HTTP server and an origin. Its cache key is a security boundary. Adapters (`weirhttp` for net/http, `caddy`) handle the wire.
 
 ## Where the truth lives
 
@@ -14,7 +10,7 @@ A Go library that sits between an HTTP server and an origin and makes shared-cac
 | what to build next | the next task card: `make next`, or `scripts/card.sh <ID>`; format and sizing in [docs/cards/README.md](docs/cards/README.md) |
 | milestone view | [PLAN-weir.md](PLAN-weir.md) |
 | what a behavior must be | [docs/01-technical-spec.md](docs/01-technical-spec.md), cited by requirement ID (`FR-COA-4`) |
-| why a structure is the way it is | [docs/02-architecture.md](docs/02-architecture.md) principles P1–P8 and ADRs |
+| why a structure is the way it is, and the package layout (§3) | [docs/02-architecture.md](docs/02-architecture.md) principles P1–P8 and ADRs |
 | how a request flows | [docs/03-hld.md](docs/03-hld.md) |
 | exact types, algorithms, locking | [docs/04-lld.md](docs/04-lld.md) |
 | store contract, S3-FIFO, codec | [docs/05-storage-interface-spec.md](docs/05-storage-interface-spec.md) |
@@ -29,39 +25,36 @@ Precedence when documents disagree is in [docs/README.md](docs/README.md). A dis
 
 ## Session protocol
 
-One session = one task card. Sessions are sized so they never need context compaction.
+One session = one task card, sized so that it never needs context compaction. `/next-card` starts one and `/handoff` ends it; those skills hold the steps. The rules that apply in between:
 
-1. Start: the SessionStart hook prints STATUS, git state, the current or next card and the last LOG entry. Run `/next-card` (or `/next-card <ID>`). It refuses to start a new card while a card PR is open and unmerged, and resumes the open PR instead when changes were requested.
-2. Read only the card's reading list (`scripts/section.sh`, `grep -n` for IDs). Never read whole design documents in an implementation session.
-3. Tests first, named as on the card and in docs/07, each citing requirement and threat IDs: `// FR-COA-4, T-19`.
-4. Smallest code that passes, matching docs/04 types and locking rules. Iterate on the touched package; run `make check` once at the end.
-5. Overrun rule: if the card is clearly bigger than its size class (more files than listed, far more code, or the context is visibly filling), stop adding scope, make what exists pass, and run `/handoff split`. The remainder becomes card `<ID>b`. A split is a normal outcome; compaction mid-card is not.
-6. If the implementation must differ from a normative document, update that document in the same PR and bump its date line. If the change touches a requirement, a default, a decision table or a public signature, ask the user first.
-7. End: `/handoff`. It runs `make check`, gets an independent review from the `card-reviewer` agent, marks the card done, updates STATUS and appends to LOG, commits, pushes and opens the PR. Then stop; the user merges.
-8. Waiting on the user mid-card: append a LOG entry with outcome `blocked` and the question, put the question under "Waiting on Ashwin" in STATUS, commit, and stop. The Stop hook blocks ending a session on a card branch with commits but no LOG update.
+1. Read only the card's reading list (`scripts/section.sh`, `grep -n` for IDs), not whole design documents.
+2. Tests first, named as on the card and in docs/07, each citing requirement and threat IDs: `// FR-COA-4, T-19`.
+3. Write the smallest code that passes, matching docs/04 types and locking rules. Iterate on the touched package; run `make check` once at the end.
+4. Overrun rule: if the card is clearly bigger than its size class (more files than listed, far more code, or the context is visibly filling), stop adding scope, make what exists pass, and run `/handoff split`. The remainder becomes card `<ID>b`. A split is a normal outcome; compaction mid-card is not.
+5. If the implementation must differ from a normative document, update that document in the same PR and bump its date line. If the change touches a requirement, a default, a decision table or a public signature, ask the user first.
+6. Waiting on the user mid-card: append a LOG entry with outcome `blocked` and the question, put the question under "Waiting on Ashwin" in STATUS, commit, and stop. The Stop hook blocks ending a turn on a card branch with uncommitted tracked files, or with commits but no LOG update.
 
 Stay inside the card. Anything that belongs elsewhere goes into STATUS "Notes for the next session" or a new card, never into this diff.
 
 ### Progress files
 
-- `docs/progress/STATUS.md` is the single current-state file: current card, state (`ready`, `in-progress`, `awaiting-merge`, `changes-requested`, `blocked`), branch, PR, next card, blockers, questions waiting on Ashwin, notes for the next session. It is overwritten, not appended.
-- `docs/progress/LOG.md` is append-only, one entry per session, template at its top. It records what happened, deviations and follow-ups. Keep entries short; the hook prints the last one every session.
+- `docs/progress/STATUS.md` is the single current-state file. It is overwritten, not appended, and the SessionStart hook prints all of it, so keep it short.
+- `docs/progress/LOG.md` is append-only, one entry per session, template at its top. Corrections are new entries. The hook prints the last entry.
 - Card marks (`### [x]`) in docs/cards/ and checkboxes in PLAN-weir.md are updated only by `/handoff`.
-- Never rewrite history of these files; corrections are new entries.
 
 ### Git and PRs
 
-- Branch per card: `card/<ID>-<slug>` from an up-to-date `main`. One PR per card, opened by `/handoff` with `.github/pull_request_template.md`. The user reviews and merges; sessions never merge, force-push to `main`, or delete branches.
-- `main` is protected on GitHub (ruleset `protect-main`): changes arrive only through a pull request whose `check` job is green, and force-pushes and deletion are refused. The repository admin role can bypass it; a session never relies on that. Planning or doc-only work outside a card therefore also goes through a branch and a pull request; nothing is pushed to `main` directly. Sessions do not merge pull requests: the user does.
-- `release/*` branches are protected too (ruleset `protect-release-branches`): no force-push and no deletion. The release procedure pushes its pin commits to them directly, which the rules allow. A wrong pin commit that is already pushed is corrected by a new commit, never by rewriting the branch. Release branches are not kept: the owner deletes each one once its release is out (docs/release.md, Branch rules).
-- Never change, disable or bypass these rulesets from a session. If one blocks a step, stop and tell the user.
+- Branch per card: `card/<ID>-<slug>` from an up-to-date `main`. One PR per card. The user reviews and merges; sessions never merge a pull request, force-push, or delete branches.
+- GitHub rulesets protect `main` (changes only through a pull request with a green `check` job) and `release/*` (no force-push, no deletion). Doc-only and planning work therefore also goes through a branch and a pull request. The repository admin role can bypass both; a session never does, and never changes or disables a ruleset. If one blocks a step, stop and tell the user.
+- A wrong pin commit already pushed to a release branch is corrected by a new commit (docs/release.md, Branch rules).
 - Use a separate `git worktree` for any work while another session may be using the main checkout.
 
 ## Commands
 
 ```sh
 make check                 # gofmt, vet, golangci-lint (pinned v2.14.0), race tests, trace report: the gate
-make test-short            # fast loop; prefer `go test ./<pkg>/...` while iterating
+go test -run '^TestName$' ./store/...    # one test; prefer the touched package while iterating
+make test-short            # every package of the root module, no race detector
 make fuzz-short            # every fuzz target for FUZZTIME (default 20s)
 make bench                 # benchmarks
 make vuln                  # govulncheck
@@ -71,7 +64,7 @@ scripts/section.sh docs/04-lld.md 6.4    # print one doc section
 TRACE_VERBOSE=1 make trace # list requirement IDs no test cites yet
 ```
 
-`make check` also runs each sub-module (go.work) alone with `GOWORK=off`.
+`make check` also runs each sub-module (go.work) alone with `GOWORK=off`. It does not run the tests tagged `integration` or `load`: a change to the limiter, the breaker or a store also needs `make test-valkey` (the Makefile says which local Valkey servers it wants) and the affected `loadtest` scenarios. `make vuln` needs the latest Go patch (docs/release.md, Toolchain). Changes under `site/`, `docs/` or the README need `make site-check` (Node 24, pnpm).
 
 ## Hard rules
 
@@ -96,13 +89,12 @@ Anything under `internal/keys`, the storability rules, forwarding, and the `stor
 
 ## Go conventions
 
-- Go 1.26 minimum; the project supports the two latest Go releases (D42) and CI tests each. A 1.27-only API (such as `httptest.NewTestServer`) is fine in test files behind `//go:build go1.27`; production code must build on 1.26. Use the standard library's newer APIs where they fit: `slices`, `maps`, `iter`, `errors.AsType`, `math/rand/v2`, `hash/maphash`, `sync.OnceValue`, `context.WithoutCancel`, `context.AfterFunc`, `testing/synctest`, `httptest.NewTestServer`, `b.Loop()`.
-- Every exported identifier has a doc comment that starts with its name. Package `doc.go` files summarize the package and link the relevant doc section.
+- Go 1.26 minimum; the project supports the two latest Go releases (D42) and CI tests each. A 1.27-only API (such as `httptest.NewTestServer`) is fine in test files behind `//go:build go1.27`; production code must build on 1.26.
 - Comments explain why, not what. Cite requirement or threat IDs instead of repeating the spec.
 - Table-driven tests with `t.Run` names that read as behavior (`"malformed q falls back to identity"`).
 - No `init()` functions except for Caddy module registration. No package-level mutable state except `sync.Pool`s and the per-process `maphash.Seed`s.
 - Hot path (hit path in `serve.go`, `internal/keys`, memory store `Get`): no `fmt`, no `regexp`, no `strings.Split` on untrusted input, no per-call `context.WithTimeout` for in-process stores. Check allocations with `-benchmem` when touching it.
-- Keep functions small enough to test alone. `serve.go` follows the stage structure in [docs/03-hld.md §1](docs/03-hld.md).
+- `serve.go` follows the stage structure in [docs/03-hld.md §1](docs/03-hld.md).
 - Use `ponytail:` comments for deliberate simplifications with a known ceiling (for example the O(queue) walk in the limiter), naming the ceiling and the upgrade path.
 
 ## When to stop and ask
@@ -116,19 +108,13 @@ Ask the user (do not guess) when:
 
 ## Looking things up
 
-Do not rely on memory for library or tool APIs. For the Go standard library use `go doc <pkg>.<Symbol>` against the installed toolchain. For Caddy, Valkey, Prometheus, OpenTelemetry and golangci-lint use Context7 (resolve the library ID, then query one concept at a time) or the project's source at the pinned version. RFC text is authoritative over blog posts; the RFCs Weir implements are listed in [docs/09-research-notes.md §1](docs/09-research-notes.md).
+Check library and tool APIs at the pinned version, not from memory: `go doc <pkg>.<Symbol>` for the standard library, the module source or current docs for Caddy, Valkey, Prometheus, OpenTelemetry and golangci-lint. RFC text is authoritative over blog posts; the RFCs Weir implements are listed in [docs/09-research-notes.md §1](docs/09-research-notes.md).
 
 ## Commits
 
-- Commits on the card branch; the tree passes `make check` at the final commit.
 - Conventional Commits with the milestone as scope and the card ID at the end: `feat(m2): coalesce concurrent misses per key [M2-02]`, `test(m4): partition fairness under flood [M4-02]`, `docs(lld): clarify flight removal [M2-01]`, `chore(progress): record PR for M2-02`.
 - Body: what and why in plain sentences, requirement IDs covered, and the security checklist answers when relevant.
-- End every commit message with the co-author trailer the session provides.
 
 ## Writing style for docs and comments
 
-Plain, specific, human. Mix sentence lengths. Prefer concrete numbers and names over adjectives. Avoid filler and inflated vocabulary ("robust", "seamless", "leverage", "comprehensive", "delve"), rule-of-three lists by reflex, "not just X but Y" constructions, and em dashes (use commas, parentheses or two sentences). Sentence-case headings. Bold at most once per section.
-
-## Repository layout
-
-Workflow files: `docs/cards/` (task cards), `docs/progress/` (STATUS, LOG), `.claude/` (hooks, `/next-card` and `/handoff` skills, `card-reviewer` agent, permission allowlist), `scripts/` (card, section, trace), `Makefile`, `.github/` (CI, PR template). Code layout: see [docs/02-architecture.md §3](docs/02-architecture.md). In short: root package `weir` (engine), `store` (interface, codec), `store/memory`, `store/storetest`, `store/valkey`, `weirhttp`, `caddy`, `observe/prom`, `internal/{httpcc,keys,sfv,coalesce,limiter,breaker,missrate,experiments,testorigin}`, `examples/weirproxy`, `loadtest`, `scripts`.
+Plain and specific, with concrete numbers and names. No em dashes, no filler ("robust", "seamless", "leverage"), sentence-case headings, bold at most once per section. `make site-check` enforces this on the prose the site shows.
