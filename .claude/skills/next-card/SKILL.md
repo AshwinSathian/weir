@@ -7,10 +7,9 @@ argument-hint: "[card-id]"
 
 # Start a card
 
-Current state:
+The SessionStart hook has already printed STATUS.md. Git and open pull requests now:
 
 ```!
-cat docs/progress/STATUS.md 2>/dev/null || echo "STATUS.md missing"
 git status --short --branch 2>/dev/null || true
 gh pr list --state open --json number,title,headRefName,reviewDecision,url 2>/dev/null || echo "gh unavailable: check open PRs manually"
 ```

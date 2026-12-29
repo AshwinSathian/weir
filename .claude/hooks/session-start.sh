@@ -10,9 +10,9 @@ echo
 echo "=== Git ==="
 git status --short --branch 2>/dev/null | head -15
 echo
-card=$(sed -n 's/^Current card: //p' docs/progress/STATUS.md | head -1)
-[ -z "$card" ] || [ "$card" = "none" ] && card=$(sed -n 's/^Next card: //p' docs/progress/STATUS.md | head -1)
-if [ -n "$card" ] && [ "$card" != "none" ] && [ -x scripts/card.sh ]; then
+# "Next card:" may hold a sentence ("none open. Candidates are in ..."), so only a card ID counts.
+card=$(sed -nE 's/^(Current|Next) card: ([A-Z][A-Z0-9]*-[A-Z0-9]+[a-z]*).*/\2/p' docs/progress/STATUS.md | head -1)
+if [ -n "$card" ]; then
   echo "=== Card $card ==="
   scripts/card.sh "$card" 2>/dev/null || echo "(card $card not found)"
   echo
