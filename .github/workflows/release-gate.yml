@@ -1,7 +1,7 @@
 name: release-gate
 
 # docs/07 §12 and docs/release.md: the checks that need hours rather than
-# minutes. Run by hand (workflow_dispatch) on the release candidate commit.
+# minutes. Started with `gh workflow run release-gate.yml` on the release candidate commit.
 # The load scenarios (§9) run on the reference machine, not here.
 
 on:

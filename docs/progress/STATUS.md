@@ -11,7 +11,7 @@ Next release: not planned. The measurement items from 2026-10-23 still open: con
 
 ## Waiting on Ashwin
 
-- Settings only the owner can change (CLAUDE.md forbids sessions from touching rulesets): require code-owner review in `protect-main` so CODEOWNERS takes effect, and add a tag ruleset that stops `v*` tags being moved or deleted (CI-2 of the v1.2 review).
+- A setting only the owner can change (CLAUDE.md forbids sessions from touching rulesets): add a tag ruleset that stops `v*` tags being moved or deleted (CI-2 of the v1.2 review). CI-2's other half, code-owner review in `protect-main`, is dropped: sessions merge their own pull requests after a green `check` and an independent review (2026-12-29), and it would make each one wait for the owner.
 
 ## Notes for the next session
 
