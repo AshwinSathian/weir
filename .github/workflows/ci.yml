@@ -38,6 +38,8 @@ jobs:
         run: make check
       - name: scripts/merge-pr.sh against a fake gh
         run: scripts/merge-pr.test.sh
+      - name: make site-deploy against a fake wrangler
+        run: scripts/site-deploy.test.sh
       # 32-bit: test code with untyped constants over 2^31 compiled only on
       # 64-bit until a vet run here caught it.
       - name: vet on 32-bit

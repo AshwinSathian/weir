@@ -79,7 +79,7 @@
       "Bash(go *-exec*)",
       "Bash(go *-toolexec*)",
       "Bash(go *-vettool*)",
-      "Bash(git push * :**)",
+      "Bash(git push *:**)",
       "Bash(git push *+*)",
       "Bash(git push -d *)",
       "Bash(git push * -d*)",

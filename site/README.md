@@ -77,7 +77,7 @@ make site-deploy BRANCH=main        # production: weir-site.pages.dev, and the c
 make site-deploy BRANCH=site-launch # a preview URL
 ```
 
-`BRANCH=main` runs the whole site gate and the release check, uploads to the preview branch `preflight` and compares every page and script there with the build (`scripts/live.mjs`). Only then does it upload the same files to production, and compares those too. Wrangler has no rollback for Pages. If production is wrong after a right preview, the files are not the cause; the command says how to go back.
+`BRANCH=main` ships origin/main, whatever is checked out: in a worktree of its own (`scripts/site-deploy.sh`) it runs the whole site gate and the release check, uploads to the preview branch `preflight` and compares every page and script there with the build (`scripts/live.mjs`). Only then does it upload the same files to production, and compares those too. Wrangler has no rollback for Pages. If production is wrong after a right preview, the files are not the cause. To undo the content, revert it on `main` and deploy again. Any other branch is a preview of the files in this checkout.
 
 Security headers are in two places because a static export has inline bootstrap scripts. `scripts/postbuild.mjs` writes a Content-Security-Policy `<meta>` into each page with the SHA-256 of that page's inline scripts (no `unsafe-inline` for scripts), and writes `out/_headers` for the headers a `<meta>` cannot set. Styles allow `unsafe-inline` because the syntax highlighter and the search UI set style attributes.
 

@@ -134,15 +134,11 @@ site-deploy-args:
 	  [[ $$SITE_PROJECT =~ $$name ]] || { echo "site-deploy: bad SITE_PROJECT" >&2; exit 2; }; \
 	  [[ $$SITE_URL =~ $$url ]] || { echo "site-deploy: bad SITE_URL" >&2; exit 2; }'
 
-site-deploy: site-deploy-args site-check
 ifeq ($(BRANCH),main)
-	cd site && node scripts/check.mjs release
-	cd site && wrangler pages deploy out --project-name "$$SITE_PROJECT" --branch preflight
-	cd site && node scripts/live.mjs "https://preflight.$$SITE_PROJECT.pages.dev"
-	cd site && wrangler pages deploy out --project-name "$$SITE_PROJECT" --branch main
-	cd site && node scripts/live.mjs "$$SITE_URL" || { \
-	  echo "The preview was right and $$SITE_URL is not, so look at the domain first (site/README.md, Deployment). To go back: check out the commit of the deployment before (wrangler pages deployment list --project-name $$SITE_PROJECT --environment production) and run this again." >&2; exit 1; }
+site-deploy: site-deploy-args
+	scripts/site-deploy.sh
 else
+site-deploy: site-deploy-args site-check
 	cd site && wrangler pages deploy out --project-name "$$SITE_PROJECT" --branch "$$BRANCH"
 	cd site && node scripts/live.mjs "https://$$(printf %s "$$BRANCH" | tr A-Z a-z | tr -c a-z0-9 - | cut -c1-28).$$SITE_PROJECT.pages.dev"
 endif
