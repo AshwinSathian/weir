@@ -44,8 +44,9 @@ Stay inside the card. Anything that belongs elsewhere goes into STATUS "Notes fo
 
 ### Git and PRs
 
-- Branch per card: `card/<ID>-<slug>` from an up-to-date `main`. One PR per card. The user reviews and merges; sessions never merge a pull request, force-push, or delete branches.
-- GitHub rulesets protect `main` (changes only through a pull request with a green `check` job) and `release/*` (no force-push, no deletion). Doc-only and planning work therefore also goes through a branch and a pull request. The repository admin role can bypass both; a session never does, and never changes or disables a ruleset. If one blocks a step, stop and tell the user.
+- Branch per card: `card/<ID>-<slug>` from an up-to-date `main`. One PR per card. A session merges its own pull request with `gh pr merge <n> --merge` once `check` is green (`gh pr checks <n> --watch`) and an independent review of the diff (the `card-reviewer` agent, or for work without a card any agent that did not write it) has no open `must-fix`. Never `--admin`, never a force-push, never `--no-verify`. Then `git switch main && git pull --ff-only` and carry on.
+- GitHub rulesets protect `main` (changes only through a pull request with a green `check` job) and `release/*` (no force-push, no deletion). Doc-only and planning work therefore also goes through a branch and a pull request. The repository admin role can bypass both; a session never does, and never changes or disables a ruleset. A red `check` is work to do: fix it on the branch.
+- The site ships with `make site-deploy BRANCH=main` from an up-to-date `main`; it tests a preview before production. A release follows docs/release.md, and a session can run all of it.
 - A wrong pin commit already pushed to a release branch is corrected by a new commit (docs/release.md, Branch rules).
 - Use a separate `git worktree` for any work while another session may be using the main checkout.
 

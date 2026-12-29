@@ -22,7 +22,7 @@ The definition of done is [docs/07 §12](07-testing-strategy.md). Where each ite
 | NFR-5 hit-path budget | `release-gate` job `budgets` gates 16 allocs/op; ns/op is judged on the reference machine against 1.5 times the recorded median (01 NFR-5) |
 | Everything else | `make check`, `make vuln`, CI green on the commit |
 
-Run `release-gate` on the release candidate commit, not on a branch that will still change. Any code change after a green gate restarts the gate for the affected checks.
+Run `release-gate` on the release candidate commit, not on a branch that will still change. `gh workflow run release-gate.yml --ref <branch or tag of that commit>` starts it. Any code change after a green gate restarts the gate for the affected checks.
 
 ## Where the pinned commits live
 

@@ -13,6 +13,7 @@ endif
 SUBMODULES := $(patsubst ./%/go.mod,%,$(shell find . -mindepth 2 -name go.mod -not -path './testdata/*' -not -path './.claude/*' -not -path './.git/*' -not -path './site/*' | sort))
 
 SITE_PROJECT ?= weir-site
+SITE_URL ?= https://weir.ashwinsathian.com
 
 .PHONY: site-check site-build site-deploy release-smoke release-check check fmt-check vet lint test modules test-short trace trace-strict fuzz-short bench load cache-tests vuln card next test-valkey compare
 
@@ -113,13 +114,23 @@ next:
 
 ## site-check: the website gate (CI runs the same): source checks, type check, static build with link check. Needs Node 24 and pnpm; not part of `check`, so Go contributors need no Node
 site-check:
-	cd site && pnpm install --frozen-lockfile && pnpm check && pnpm typecheck && pnpm build
+	cd site && pnpm install --frozen-lockfile && pnpm check && node --test scripts/live.test.mjs && pnpm typecheck && pnpm build
 
 ## site-build: static site into site/out
 site-build:
 	cd site && pnpm install --frozen-lockfile && pnpm build
 
-## site-deploy: build and upload to Cloudflare Pages (wrangler must be logged in): make site-deploy BRANCH=main
+## site-deploy: check, build and upload to Cloudflare Pages (wrangler must be logged in): make site-deploy BRANCH=main. Every upload is compared with the build. Production gets the files only after the same files were right on a preview; any other branch is a preview
 BRANCH ?= main
 site-deploy: site-check
+ifeq ($(BRANCH),main)
+	cd site && node scripts/check.mjs release
+	cd site && wrangler pages deploy out --project-name $(SITE_PROJECT) --branch preflight
+	cd site && node scripts/live.mjs https://preflight.$(SITE_PROJECT).pages.dev
+	cd site && wrangler pages deploy out --project-name $(SITE_PROJECT) --branch main
+	cd site && node scripts/live.mjs $(SITE_URL) || { \
+	  echo "The preview was right and $(SITE_URL) is not, so look at the domain first (site/README.md, Deployment). To go back: check out the commit of the deployment before (wrangler pages deployment list --project-name $(SITE_PROJECT) --environment production) and run this again." >&2; exit 1; }
+else
 	cd site && wrangler pages deploy out --project-name $(SITE_PROJECT) --branch $(BRANCH)
+	cd site && node scripts/live.mjs https://$(BRANCH).$(SITE_PROJECT).pages.dev
+endif
