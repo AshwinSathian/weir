@@ -17,7 +17,11 @@ require (
 	github.com/valkey-io/valkey-go v1.0.79
 )
 
-require golang.org/x/sys v0.47.0 // indirect
+require (
+	go.yaml.in/yaml/v3 v3.0.6 // indirect
+	golang.org/x/net v0.65.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
+)
 
 // ponytail: the root v0.1.0 tag predates the APIs this module uses; the
 // release branch pins a v1 tag and drops this replace (docs/release.md; a
